@@ -144,13 +144,12 @@ void MainWindow::build()
     auto* box = new QVBoxLayout;
     auto* cap = new QLabel(d.label);
     cap->setObjectName("caption");
-    auto* c = new QComboBox;
-    c->addItems(split(d.labels));
+    auto* c = new ChoiceField(split(d.labels));
     c->setToolTip(d.help);
-    c->setCurrentIndex(int(d.def));
+    c->setIndex(int(d.def));
     const P id = d.id;
-    connect(c, &QComboBox::activated, this, [this, id](int i) { set(id, i, From::Panel); });
-    m_refresh[id] = [c](double v) { QSignalBlocker b(c); c->setCurrentIndex(int(v)); };
+    connect(c, &ChoiceField::activated, this, [this, id](int i) { set(id, i, From::Panel); });
+    m_refresh[id] = [c](double v) { c->setIndex(int(v)); };
     box->addWidget(cap);
     box->addWidget(c);
     into->addLayout(box);
@@ -221,12 +220,11 @@ void MainWindow::build()
       }
       else
       {
-        auto* c = new QComboBox;
+        auto* c = new ChoiceField(split(d.labels));
         c->setToolTip(d.help);
-        c->addItems(split(d.labels));
-        c->setCurrentIndex(int(d.def));
-        connect(c, &QComboBox::activated, this, [this, id](int i) { set(id, i, From::Panel); });
-        m_refresh[id] = [c](double v) { QSignalBlocker b(c); c->setCurrentIndex(int(v)); };
+        c->setIndex(int(d.def));
+        connect(c, &ChoiceField::activated, this, [this, id](int i) { set(id, i, From::Panel); });
+        m_refresh[id] = [c](double v) { c->setIndex(int(v)); };
         auto* cap = new QLabel(d.label);
         cap->setObjectName("caption");
         grid->addWidget(cap, extra++, 0, 1, 3);

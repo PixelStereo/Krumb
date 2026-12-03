@@ -2,6 +2,7 @@
 #include "host.hpp"
 
 #include <QMouseEvent>
+#include <QStringList>
 #include <QWidget>
 #include <memory>
 #include <vector>
@@ -28,6 +29,40 @@ private:
   Dial* m_dial{};
   SliderField* m_field{};
   double m_value;
+};
+
+//! A choice in the room of one line: the current one between two arrows. A click
+//! on an arrow, the wheel, the arrow keys or a drag sideways go through the
+//! choices without opening a list; a right-click opens the whole list.
+class ChoiceField : public QWidget
+{
+  Q_OBJECT
+public:
+  explicit ChoiceField(const QStringList& items, QWidget* parent = nullptr);
+  void setIndex(int i); // no signal
+  int index() const { return m_index; }
+  QSize sizeHint() const override;
+  QSize minimumSizeHint() const override;
+signals:
+  void activated(int i);
+
+protected:
+  void paintEvent(QPaintEvent*) override;
+  void mousePressEvent(QMouseEvent*) override;
+  void mouseMoveEvent(QMouseEvent*) override;
+  void mouseReleaseEvent(QMouseEvent*) override;
+  void wheelEvent(QWheelEvent*) override;
+  void keyPressEvent(QKeyEvent*) override;
+
+private:
+  void step(int by);
+  void pick(int i);
+  QStringList m_items;
+  int m_index{0};
+  QPointF m_press;
+  int m_press_index{0};
+  bool m_dragged{false};
+  int m_wheel{0};
 };
 
 //! The sound, its region and the window of the grains, as Granola's own panel

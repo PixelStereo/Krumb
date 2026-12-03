@@ -5,17 +5,173 @@
 #include <Fields.h>
 #include <pxs/Theme.h>
 
+#include <QFontMetrics>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
 
 namespace app
 {
+// ---------------------------------------------------------------- ChoiceField
+namespace
+{
+constexpr int arrow_w = 18;
+constexpr int drag_step = 28; // pixels sideways for one choice
+}
+
+ChoiceField::ChoiceField(const QStringList& items, QWidget* parent)
+    : QWidget{parent}
+    , m_items{items}
+{
+  setFocusPolicy(Qt::StrongFocus);
+  setCursor(Qt::SizeHorCursor);
+  setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+}
+
+void ChoiceField::setIndex(int i)
+{
+  i = std::clamp(i, 0, std::max(int(m_items.size()) - 1, 0));
+  if(i != m_index)
+  {
+    m_index = i;
+    update();
+  }
+}
+
+QSize ChoiceField::minimumSizeHint() const
+{
+  return {2 * arrow_w + 24, fontMetrics().height() + 10};
+}
+
+QSize ChoiceField::sizeHint() const
+{
+  int w = 0;
+  const QFontMetrics fm = fontMetrics();
+  for(const auto& s : m_items)
+    w = std::max(w, fm.horizontalAdvance(s));
+  return {w + 2 * arrow_w + 12, fm.height() + 10};
+}
+
+void ChoiceField::pick(int i)
+{
+  i = std::clamp(i, 0, std::max(int(m_items.size()) - 1, 0));
+  if(i == m_index)
+    return;
+  m_index = i;
+  update();
+  emit activated(i);
+}
+
+void ChoiceField::step(int by) { pick(m_index + by); }
+
+void ChoiceField::paintEvent(QPaintEvent*)
+{
+  QPainter p(this);
+  p.setRenderHint(QPainter::Antialiasing);
+  const auto pal = pxs::current();
+  const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+  p.setPen(QPen(hasFocus() ? pal.link : pal.border, 1));
+  p.setBrush(pal.base);
+  p.drawRoundedRect(r, 4, 4);
+
+  const auto chevron = [&](double cx, int dir, bool on) {
+    const double cy = r.center().y();
+    QPainterPath path;
+    path.moveTo(cx - 2 * dir, cy - 4);
+    path.lineTo(cx + 2 * dir, cy);
+    path.lineTo(cx - 2 * dir, cy + 4);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(on ? pal.text : pal.placeholder, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPath(path);
+  };
+  const int last = int(m_items.size()) - 1;
+  chevron(arrow_w / 2., -1, m_index > 0);
+  chevron(width() - arrow_w / 2., 1, m_index < last);
+
+  p.setPen(isEnabled() ? pal.text : pal.placeholder);
+  const QRect text = rect().adjusted(arrow_w, 0, -arrow_w, 0);
+  p.drawText(text, Qt::AlignCenter, fontMetrics().elidedText(m_items.value(m_index), Qt::ElideRight, text.width()));
+}
+
+void ChoiceField::mousePressEvent(QMouseEvent* e)
+{
+  setFocus();
+  if(e->button() == Qt::RightButton)
+  {
+    QMenu menu;
+    for(int i = 0; i < m_items.size(); i++)
+    {
+      auto* a = menu.addAction(m_items[i]);
+      a->setCheckable(true);
+      a->setChecked(i == m_index);
+      connect(a, &QAction::triggered, this, [this, i] { pick(i); });
+    }
+    menu.exec(e->globalPosition().toPoint());
+    return;
+  }
+  if(e->button() != Qt::LeftButton)
+    return;
+  m_press = e->position();
+  m_press_index = m_index;
+  m_dragged = false;
+}
+
+void ChoiceField::mouseMoveEvent(QMouseEvent* e)
+{
+  if(!(e->buttons() & Qt::LeftButton))
+    return;
+  const double dx = e->position().x() - m_press.x();
+  if(std::abs(dx) > 4)
+    m_dragged = true;
+  if(m_dragged)
+    pick(m_press_index + int(std::round(dx / drag_step)));
+}
+
+void ChoiceField::mouseReleaseEvent(QMouseEvent* e)
+{
+  if(e->button() != Qt::LeftButton || m_dragged)
+    return;
+  // A click: the arrows go one way or the other, the middle goes on (round to the first at the end)
+  const double x = e->position().x();
+  if(x < arrow_w)
+    step(-1);
+  else if(x > width() - arrow_w)
+    step(1);
+  else
+    pick(m_index + 1 >= m_items.size() ? 0 : m_index + 1);
+}
+
+void ChoiceField::wheelEvent(QWheelEvent* e)
+{
+  m_wheel += e->angleDelta().y() + e->angleDelta().x();
+  while(m_wheel >= 120)
+    m_wheel -= 120, step(-1);
+  while(m_wheel <= -120)
+    m_wheel += 120, step(1);
+  e->accept();
+}
+
+void ChoiceField::keyPressEvent(QKeyEvent* e)
+{
+  switch(e->key())
+  {
+    case Qt::Key_Left:
+    case Qt::Key_Down: step(-1); break;
+    case Qt::Key_Right:
+    case Qt::Key_Up: step(1); break;
+    case Qt::Key_Home: pick(0); break;
+    case Qt::Key_End: pick(int(m_items.size()) - 1); break;
+    default: QWidget::keyPressEvent(e);
+  }
+}
+
 // ---------------------------------------------------------------- Knob
 class Knob::Dial : public QWidget
 {
