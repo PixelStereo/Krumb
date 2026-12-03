@@ -168,6 +168,7 @@ jobs:
           cp "build/$app_name" build/krumb
           export QMAKE=/usr/lib/qt6/bin/qmake6
           export EXTRA_QT_PLUGINS="multimedia"
+          export EXTRA_PLATFORM_PLUGINS="libqoffscreen.so" # the smoke test runs without a display
           export LINUXDEPLOY_OUTPUT_VERSION="$tag"
           ./linuxdeploy-${{ matrix.tools }}.AppImage --appdir AppDir -e build/krumb -d Krumb.desktop -i krumb.png --plugin qt --output appimage
           mv Krumb*.AppImage "$base.AppImage"
