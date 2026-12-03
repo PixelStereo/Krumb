@@ -1,6 +1,7 @@
 // The host around Granola's processor: it plays a sound it was given, a MIDI
 // note makes grains, outputs follow Outputs, nothing is out of range.
 #include "../src/host.hpp"
+#include "../src/spread.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -80,5 +81,77 @@ int main()
   h.set(SoundOrder, 2);
   h.setLibrary(f);
   CHECK(run(h, 2, 200) > 0.1, "no sound from a folder");
+  // The level meter: what the output made, silence after it was read
+  h.set(Source, 0);
+  h.takePeak();
+  run(h, 2, 50);
+  const float peak = h.takePeak();
+  CHECK(peak > 0.f && peak < 100.f, "no peak from a sound that plays");
+  CHECK(h.takePeak() == 0.f, "the peak is not reset when read");
+
+  // Libraries swapped while it plays, as often as the panel can: the audio
+  // thread's room for them is made by setLibrary, whatever the number
+  for(int i = 0; i < 300; i++)
+  {
+    h.setLibrary(std::make_shared<Library>(*f));
+    run(h, 2, 1);
+    if(i % 7 == 0)
+      h.collect();
+  }
+  CHECK(run(h, 2, 50) >= 0., "bad output after swapping libraries");
+  // The picture of the deviations is what the grains do: the places the
+  // heads are seen at stay within where the model says grains start and end
+  {
+    Host s;
+    s.configure(48000);
+    auto sl = std::make_shared<Library>();
+    sl->file = sine(1);
+    s.setLibrary(sl);
+    s.set(Continuous, 1);
+    s.set(Position, 0.3);
+    s.set(PositionDev, 0.6);
+    s.set(Duration, 0.12);
+    s.set(DurationDev, 0.8);
+    s.set(Density, 8);
+    SpreadSettings st;
+    st.place = 0.3;
+    st.placeDev = 0.6;
+    st.dur = 0.12;
+    st.durDev = 0.8;
+    GrainSpread model;
+    model.compute(st, 200);
+    int seen = 0, outside = 0;
+    std::vector<double> hist(20, 0.);
+    double lowest = 1, highest = 0;
+    std::vector<float> out(512 * 2);
+    for(int b = 0; b < 6000; b++)
+    {
+      s.render(out.data(), 512, 2);
+      for(int i = 0; i < s.headCount(); i++)
+      {
+        const double x = s.headPos(i);
+        seen++;
+        hist[std::min(19, int(x * 20))] += 1.;
+        lowest = std::min(lowest, x);
+        highest = std::max(highest, x);
+        if(x < model.startLo - 0.02 || x > model.endHi + 0.02)
+          outside++;
+      }
+    }
+    std::printf("heads %d outside the 95%% brackets %d (%.1f%%), seen %.3f..%.3f, model starts %.3f..%.3f ends %.3f..%.3f\n", seen, outside,
+        100. * outside / std::max(seen, 1), lowest, highest, model.startLo, model.startHi, model.endLo, model.endHi);
+    // How often each twentieth of the sound is read, against the picture's "brighter = more often"
+    double covsum = 0., tv = 0.;
+    std::vector<double> cov(20, 0.);
+    for(int i = 0; i < 200; i++)
+      cov[i / 10] += model.cover[std::size_t(i)], covsum += model.cover[std::size_t(i)];
+    for(int i = 0; i < 20; i++)
+      tv += 0.5 * std::abs(hist[i] / seen - cov[i] / covsum);
+    std::printf("difference between how often it is read and the picture: %.3f\n", tv);
+    CHECK(tv < 0.25, "the brightness does not follow how often the sound is read");
+    CHECK(seen > 1000, "no heads seen");
+    CHECK(outside < seen / 10, "grains read far outside where the picture says");
+    CHECK(highest > model.endLo, "grains never reach where the picture says they end");
+  }
   std::printf("ok\n");
 }
