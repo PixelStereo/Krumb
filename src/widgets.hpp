@@ -5,6 +5,7 @@
 #include <QMouseEvent>
 #include <QStringList>
 #include <QWidget>
+#include <bitset>
 #include <memory>
 #include <vector>
 
@@ -82,6 +83,35 @@ protected:
 private:
   float m_level{0.f}, m_hold{0.f};
   bool m_clip{false};
+};
+
+//! A piano from C4 to E5 to play the grains with the mouse. It lights the notes
+//! that are held, from whichever way they come (this keyboard, the computer's
+//! keys, MIDI, OSC); the computer's keys are written on the white ones.
+class KeyboardStrip : public QWidget
+{
+  Q_OBJECT
+public:
+  static constexpr int first = 60, last = 76;
+  explicit KeyboardStrip(QWidget* parent = nullptr) : QWidget(parent) { setFixedHeight(44); setMinimumWidth(220); }
+  void setHeld(int note, bool on);
+  QSize sizeHint() const override { return {300, 44}; }
+signals:
+  void pressed(int note);
+  void released(int note);
+
+protected:
+  void paintEvent(QPaintEvent*) override;
+  void mousePressEvent(QMouseEvent*) override;
+  void mouseMoveEvent(QMouseEvent*) override;
+  void mouseReleaseEvent(QMouseEvent*) override;
+
+private:
+  QRectF keyRect(int note) const;
+  int noteAt(QPointF p) const;
+  void press(int note);
+  std::bitset<128> m_held;
+  int m_down{-1};
 };
 
 //! The sound, its region and the window of the grains, as Granola's own panel

@@ -2,6 +2,7 @@
 
 #include <pxs/core/tree/parameter.h>
 #include <pxs/core/tree/preset.h>
+#include <pxs/FoldBox.h>
 #include <pxs/RangeKnob.h>
 
 #include <QAction>
@@ -117,6 +118,7 @@ MainWindow::MainWindow()
     m_wave->sync();
     m_host.collect();
     showPeak();
+    m_voices->setText(tr("Voices %1 / %2").arg(m_host.headCount()).arg(int(m_host.get(MaxVoices))));
   });
   m_timer.start(33);
 }
@@ -235,6 +237,11 @@ void MainWindow::build()
   srow->addWidget(addKnob(defs[SrcChannels], false));
   srow->addWidget(addKnob(defs[ChannelOffset], false));
   srow->addStretch();
+  auto* presetsButton = new QPushButton(tr("Presets"));
+  presetsButton->setProperty("role", "chip");
+  presetsButton->setCheckable(true);
+  presetsButton->setToolTip(tr("Show or hide the library of presets"));
+  srow->addWidget(presetsButton, 0, Qt::AlignBottom);
   root->addWidget(sound);
   root->addWidget(m_wave, 1);
 
@@ -244,7 +251,7 @@ void MainWindow::build()
   const char* order[] = {"Play", "Grain", "Pitch", "Output", "Window"};
   for(const char* name : order)
   {
-    auto* box = new QGroupBox(name);
+    auto* box = new pxs::FoldBox(name); // a click on its title folds it away
     box->setObjectName("section");
     if(QString(name) == "Window")
       box->setMinimumWidth(170);
@@ -305,7 +312,7 @@ void MainWindow::build()
       grid->addWidget(m_window, extra++, 0, 1, 3);
     }
     grid->setRowStretch(999, 1);
-    sections->addWidget(box, name == QString("Window") ? 0 : 1);
+    sections->addWidget(box, name == QString("Window") ? 0 : 1, Qt::AlignTop);
   }
 
   m_status = new QLabel;
@@ -313,7 +320,20 @@ void MainWindow::build()
   m_meter = new LevelMeter;
   m_meter->setToolTip(tr("Output level, -60 dB to full scale; the end goes red when it went past and was cut"));
   statusBar()->addWidget(m_status, 1);
-  statusBar()->addPermanentWidget(m_meter);
+
+  // The bottom bar: a keyboard to play with, how many voices, the level
+  auto* bar = new QHBoxLayout;
+  m_keys = new KeyboardStrip;
+  m_keys->setToolTip(tr("Click, or use the computer's keys: A W S E D F T G Y H U J K"));
+  connect(m_keys, &KeyboardStrip::pressed, this, [this](int n) { note(n, 100); });
+  connect(m_keys, &KeyboardStrip::released, this, [this](int n) { note(n, 0); });
+  m_voices = new QLabel;
+  m_voices->setObjectName("caption");
+  bar->addWidget(m_keys);
+  bar->addStretch();
+  bar->addWidget(m_voices);
+  bar->addWidget(m_meter);
+  root->addLayout(bar);
   statusBar()->addPermanentWidget(m_osc_status);
 
   // The presets: pxs's library, with its fade time in seconds, over the tree
@@ -322,7 +342,9 @@ void MainWindow::build()
   dock->setWidget(m_presets);
   dock->setObjectName("presets");
   addDockWidget(Qt::RightDockWidgetArea, dock);
-  dock->hide(); // the library is there from View, the sound and its controls have the room
+  dock->hide(); // the library is there from View or the Presets button, the sound and its controls have the room
+  connect(presetsButton, &QPushButton::toggled, dock, &QDockWidget::setVisible);
+  connect(dock, &QDockWidget::visibilityChanged, presetsButton, &QPushButton::setChecked);
   menuBar()->addMenu(tr("View"))->addAction(dock->toggleViewAction());
 
   new QShortcut(Qt::Key_Space, this, [this] {
@@ -394,6 +416,7 @@ void MainWindow::declare()
       return false;
     const int note = std::clamp(int(*a[0].number()), 0, 127), vel = std::clamp(int(*a[1].number()), 0, 127);
     m_host.midi(vel > 0 ? 0x90 : 0x80, uint8_t(note), uint8_t(vel));
+    QMetaObject::invokeMethod(m_keys, [this, note, vel] { m_keys->setHeld(note, vel > 0); }, Qt::QueuedConnection);
     return true;
   }, "A MIDI note, as On MIDI says; velocity 0 releases it");
 }
@@ -486,7 +509,11 @@ void MainWindow::openMidi()
   m_midi = std::make_unique<pxs::midi::Input>();
   const bool ok = m_midi->open(m_midi_name, [this](const uint8_t* m, size_t n) {
     if(n >= 3 && ((m[0] & 0xF0) == 0x90 || (m[0] & 0xF0) == 0x80))
-      m_host.midi(m[0] & 0xF0, m[1], m[2]);
+    {
+      m_host.midi(m[0] & 0xF0, m[1], m[2]); // at once, from this thread; the key lights when the window gets to it
+      const int key = m[1], vel = (m[0] & 0xF0) == 0x90 ? m[2] : 0;
+      QMetaObject::invokeMethod(m_keys, [this, key, vel] { m_keys->setHeld(key, vel > 0); }, Qt::QueuedConnection);
+    }
   }, &err);
   if(!ok)
     statusBar()->showMessage(tr("MIDI input: %1").arg(err), 8000);
@@ -652,17 +679,23 @@ void MainWindow::openPath(const QString& p)
     loadFile(p);
 }
 
+void MainWindow::note(int n, int velocity)
+{
+  m_host.midi(velocity > 0 ? 0x90 : 0x80, uint8_t(n), uint8_t(velocity));
+  m_keys->setHeld(n, velocity > 0);
+}
+
 void MainWindow::keyPressEvent(QKeyEvent* e)
 {
   if(const int n = noteOfKey(e->key()); n >= 0 && !e->isAutoRepeat() && !e->modifiers())
-    m_host.midi(0x90, uint8_t(n), 100);
+    note(n, 100);
   else
     QMainWindow::keyPressEvent(e);
 }
 void MainWindow::keyReleaseEvent(QKeyEvent* e)
 {
   if(const int n = noteOfKey(e->key()); n >= 0 && !e->isAutoRepeat())
-    m_host.midi(0x80, uint8_t(n), 0);
+    note(n, 0);
   else
     QMainWindow::keyReleaseEvent(e);
 }

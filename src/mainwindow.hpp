@@ -59,6 +59,7 @@ private:
   bool saveProject(bool ask);
   void readProject(const QString& dir);
   void setProjectPath(const QString& dir);
+  void note(int n, int velocity); // velocity 0: off; this thread
 
   Host m_host;
   std::unique_ptr<AudioOutput> m_audio;
@@ -84,6 +85,8 @@ private:
   std::array<QWidget*, Count> m_widget{}; // what draws each control, and its caption
   std::array<QWidget*, Count> m_caption{};
   LevelMeter* m_meter{};
+  KeyboardStrip* m_keys{};
+  QLabel* m_voices{};
   float m_peak_hold{0.f}, m_peak_top{0.f};
   int m_clip_ticks{0};
 };

@@ -334,6 +334,102 @@ void Knob::setValue(double v)
     m_dial->update();
 }
 
+// ------------------------------------------------------------- KeyboardStrip
+namespace
+{
+bool isBlack(int note)
+{
+  const int n = note % 12;
+  return n == 1 || n == 3 || n == 6 || n == 8 || n == 10;
+}
+int whiteIndex(int note) // how many white keys lie below it, from the first
+{
+  int n = 0;
+  for(int i = KeyboardStrip::first; i < note; i++)
+    n += !isBlack(i);
+  return n;
+}
+}
+
+QRectF KeyboardStrip::keyRect(int note) const
+{
+  int whites = 0;
+  for(int i = first; i <= last; i++)
+    whites += !isBlack(i);
+  const double kw = double(width()) / whites;
+  if(!isBlack(note))
+    return QRectF(whiteIndex(note) * kw, 0, kw, height());
+  const double bw = kw * 0.62;
+  return QRectF(whiteIndex(note) * kw - bw / 2, 0, bw, height() * 0.6);
+}
+
+int KeyboardStrip::noteAt(QPointF p) const
+{
+  for(int pass = 0; pass < 2; pass++)
+    for(int n = first; n <= last; n++)
+      if(isBlack(n) == (pass == 0) && keyRect(n).contains(p))
+        return n;
+  return -1;
+}
+
+void KeyboardStrip::setHeld(int note, bool on)
+{
+  if(note < first || note > last || m_held[note] == on)
+    return;
+  m_held[note] = on;
+  update();
+}
+
+void KeyboardStrip::paintEvent(QPaintEvent*)
+{
+  QPainter p(this);
+  p.setRenderHint(QPainter::Antialiasing);
+  p.setOpacity(isEnabled() ? 1. : 0.4);
+  const auto pal = pxs::current();
+  static const char* letters[] = {"A", "", "S", "", "D", "F", "", "G", "", "H", "", "J", "K"};
+  for(int pass = 0; pass < 2; pass++)
+    for(int n = first; n <= last; n++)
+    {
+      if(isBlack(n) != (pass == 1))
+        continue;
+      const QRectF r = keyRect(n).adjusted(0.5, 0.5, -0.5, -0.5);
+      const bool held = m_held[n];
+      p.setPen(QPen(pal.shadow, 1));
+      p.setBrush(held ? pal.link : (pass == 1 ? pal.dark : pal.text.darker(115)));
+      p.drawRoundedRect(r, 3, 3);
+      if(pass == 0 && n - first < 13 && *letters[n - first])
+      {
+        p.setPen(held ? pal.base : pal.window);
+        p.drawText(r.adjusted(0, 0, 0, -3), Qt::AlignHCenter | Qt::AlignBottom, letters[n - first]);
+      }
+    }
+}
+
+void KeyboardStrip::press(int note)
+{
+  if(note == m_down)
+    return;
+  if(m_down >= 0)
+    emit released(m_down);
+  m_down = note;
+  if(note >= 0)
+    emit pressed(note);
+}
+void KeyboardStrip::mousePressEvent(QMouseEvent* e)
+{
+  if(e->button() == Qt::LeftButton)
+    press(noteAt(e->position()));
+}
+void KeyboardStrip::mouseMoveEvent(QMouseEvent* e)
+{
+  if(e->buttons() & Qt::LeftButton)
+    press(noteAt(e->position())); // sliding over the keys plays them one after the other
+}
+void KeyboardStrip::mouseReleaseEvent(QMouseEvent*)
+{
+  press(-1);
+}
+
 // ------------------------------------------------------- WaveformView
 WaveformView::WaveformView(Host& host, QWidget* parent)
     : QWidget(parent)
