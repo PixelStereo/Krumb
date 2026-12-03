@@ -27,6 +27,7 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QShortcut>
 #include <QSpinBox>
 #include <QStatusBar>
@@ -62,6 +63,7 @@ MainWindow::MainWindow()
 
   build();
   declare();
+  updateEnabled();
 
   m_audio_settings.load();
   m_midi_name = QSettings().value("midi/input").toString();
@@ -83,7 +85,10 @@ MainWindow::MainWindow()
         lib->folder = std::move(sounds);
         lib->generation++;
         setLibrary(lib);
-        if(!lib->folder.empty() && m_host.get(Source) < 0.5 && !m_loading_project)
+        const bool quiet = (dir == m_quiet_folder);
+        if(quiet)
+          m_quiet_folder.clear();
+        if(!lib->folder.empty() && m_host.get(Source) < 0.5 && !quiet)
           set(Source, 1, From::Panel);
       });
   connect(&m_loader, &SoundLoader::failed, this, [this](const QString& m) { statusBar()->showMessage(m, 8000); });
@@ -92,6 +97,7 @@ MainWindow::MainWindow()
     showSound();
     m_wave->sync();
     m_host.collect();
+    showPeak();
   });
   m_timer.start(33);
 }
@@ -138,6 +144,7 @@ void MainWindow::build()
   srow->addWidget(openFolder);
 
   m_wave = new WaveformView(m_host);
+  m_wave->setMinimumHeight(200); // room for the curves of the deviations above and below
   connect(m_wave, &WaveformView::valueEdited, this, [this](int p, double v) { set(P(p), v, From::Panel); });
 
   const auto addChoice = [&](QBoxLayout* into, const Def& d) {
@@ -150,16 +157,19 @@ void MainWindow::build()
     const P id = d.id;
     connect(c, &ChoiceField::activated, this, [this, id](int i) { set(id, i, From::Panel); });
     m_refresh[id] = [c](double v) { c->setIndex(int(v)); };
+    m_widget[id] = c;
+    m_caption[id] = cap;
     box->addWidget(cap);
     box->addWidget(c);
     into->addLayout(box);
   };
   const auto addKnob = [&](const Def& d, bool dial) {
-    auto* k = new Knob(d.label, d.min, d.max, d.def, d.decimals, d.skew, dial);
+    auto* k = new Knob(d.label, d.min, d.max, d.def, d.decimals, d.skew, dial, QString::fromUtf8(unitOf(d.id)));
     k->setToolTip(d.help);
     const P id = d.id;
     connect(k, &Knob::edited, this, [this, id](double v) { set(id, v, From::Panel); });
     m_refresh[id] = [k](double v) { k->setValue(v); };
+    m_widget[id] = k;
     return k;
   };
 
@@ -171,6 +181,8 @@ void MainWindow::build()
     m_files = new QComboBox;
     m_files->setMinimumWidth(160);
     connect(m_files, &QComboBox::activated, this, [this](int i) { set(FolderIndex, i, From::Panel); });
+    m_widget[FolderIndex] = m_files;
+    m_caption[FolderIndex] = cap;
     box->addWidget(cap);
     box->addWidget(m_files);
     srow->addLayout(box);
@@ -195,6 +207,8 @@ void MainWindow::build()
   {
     auto* box = new QGroupBox(name);
     box->setObjectName("section");
+    if(QString(name) == "Window")
+      box->setMinimumWidth(170);
     auto* grid = new QGridLayout(box);
     grid->setSpacing(2);
     int col = 0, row = 0, extra = 100;
@@ -216,6 +230,7 @@ void MainWindow::build()
         c->setChecked(d.def > 0.5);
         connect(c, &QCheckBox::toggled, this, [this, id](bool on) { set(id, on ? 1. : 0., From::Panel); });
         m_refresh[id] = [c](double v) { QSignalBlocker b(c); c->setChecked(v > 0.5); };
+        m_widget[id] = c;
         grid->addWidget(c, extra++, 0, 1, 3);
       }
       else
@@ -227,6 +242,8 @@ void MainWindow::build()
         m_refresh[id] = [c](double v) { c->setIndex(int(v)); };
         auto* cap = new QLabel(d.label);
         cap->setObjectName("caption");
+        m_widget[id] = c;
+        m_caption[id] = cap;
         grid->addWidget(cap, extra++, 0, 1, 3);
         grid->addWidget(c, extra++, 0, 1, 3);
       }
@@ -253,7 +270,10 @@ void MainWindow::build()
 
   m_status = new QLabel;
   m_osc_status = new QLabel;
+  m_meter = new LevelMeter;
+  m_meter->setToolTip(tr("Output level, -60 dB to full scale; the end goes red when it went past and was cut"));
   statusBar()->addWidget(m_status, 1);
+  statusBar()->addPermanentWidget(m_meter);
   statusBar()->addPermanentWidget(m_osc_status);
 
   // The presets: pxs's library, with its fade time in seconds, over the tree
@@ -262,6 +282,7 @@ void MainWindow::build()
   dock->setWidget(m_presets);
   dock->setObjectName("presets");
   addDockWidget(Qt::RightDockWidgetArea, dock);
+  dock->hide(); // the library is there from View, the sound and its controls have the room
   menuBar()->addMenu(tr("View"))->addAction(dock->toggleViewAction());
 
   new QShortcut(Qt::Key_Space, this, [this] {
@@ -355,9 +376,60 @@ void MainWindow::set(P id, double value, From from)
     m_window->set(int(m_host.get(WinMode)), m_host.get(WinX), m_host.get(WinY));
   if(id == Source || id == FolderIndex)
     showSound();
+  updateEnabled();
 }
 
 // --------------------------------------------------------------- audio
+// A control that changes nothing in the state the others are in is greyed: the
+// ones for a folder with one file, Time under Region, Quantize mode with no grid…
+void MainWindow::updateEnabled()
+{
+  const auto v = [&](P p) { return m_host.get(p); };
+  const auto on = [&](P p, bool enabled) {
+    if(m_widget[p])
+      m_widget[p]->setEnabled(enabled);
+    if(m_caption[p])
+      m_caption[p]->setEnabled(enabled);
+  };
+  const bool folder = v(Source) > 0.5;
+  on(FolderIndex, folder);
+  on(SoundOrder, folder);
+  on(ScanFolder, folder);
+  const bool sound = m_lib && (m_lib->file || !m_lib->folder.empty());
+  on(SrcChannels, sound);
+  on(ChannelOffset, sound);
+
+  const bool midi = v(OnMidi) > 0.5;
+  const bool byNote = folder && int(v(SoundOrder)) == 6;
+  const bool places = int(v(OnMidi)) == 4 || int(v(OnMidi)) == 5; // Set position, Trigger and set position
+  on(Velocity, midi);
+  on(LowNote, midi || byNote);
+  on(HighNote, midi || byNote);
+
+  const int grid = int(v(Quantize));
+  on(QuantizeMode, grid > 0);
+  on(Tempo, grid >= 1 && grid <= 10); // notes and bars follow the tempo, seconds do not
+
+  const bool time = int(v(DurationMode)) == 1;
+  on(Duration, !time);
+  on(DurationTime, time);
+  on(ScanMode, v(Scan) != 0. || places);
+  on(RateSemitones, v(RateDev) > 0.);
+}
+
+void MainWindow::showPeak()
+{
+  const float p = m_host.takePeak();
+  // Falls by a quarter of a second's worth of decibels at each tick, jumps up at once
+  m_peak_hold = std::max(p, m_peak_hold * 0.93f);
+  if(p > 1.f)
+    m_clip_ticks = 45; // CLIP stays for a second and a half
+  else if(m_clip_ticks > 0)
+    m_clip_ticks--;
+  m_peak_top = std::max(p, m_peak_top * 0.985f); // the marker stays a little longer than the bar
+  m_meter->setLevel(std::min(m_peak_hold, 1.f), std::min(m_peak_top, 1.f), m_clip_ticks > 0);
+}
+
 void MainWindow::startAudio()
 {
   if(!m_audio->start(m_audio_settings))
@@ -465,8 +537,10 @@ void MainWindow::loadFile(const QString& p)
   statusBar()->showMessage(tr("Reading %1…").arg(p));
   m_loader.loadFile(p, m_audio->rate());
 }
-void MainWindow::loadFolder(const QString& d)
+void MainWindow::loadFolder(const QString& d, bool select)
 {
+  if(!select)
+    m_quiet_folder = d;
   statusBar()->showMessage(tr("Reading %1…").arg(d));
   m_loader.loadFolder(d, m_audio->rate());
 }
@@ -476,7 +550,7 @@ void MainWindow::reloadSounds()
   if(m_lib->file)
     loadFile(QString::fromStdString(m_lib->file->path));
   if(!m_lib->folderPath.empty())
-    loadFolder(QString::fromStdString(m_lib->folderPath));
+    loadFolder(QString::fromStdString(m_lib->folderPath), false);
 }
 
 void MainWindow::setLibrary(std::shared_ptr<Library> lib)
@@ -490,6 +564,7 @@ void MainWindow::setLibrary(std::shared_ptr<Library> lib)
   m_files->setCurrentIndex(int(m_host.get(FolderIndex)));
   statusBar()->showMessage(tr("Sounds ready"), 3000);
   showSound();
+  updateEnabled();
 }
 
 void MainWindow::showSound()
@@ -502,10 +577,9 @@ void MainWindow::showSound()
       i = std::clamp(int(m_host.get(FolderIndex)), 0, int(m_lib->folder.size()) - 1);
     shown = m_lib->folder[std::size_t(i)];
   }
-  static std::shared_ptr<Sound> last;
-  if(shown != last)
+  if(shown != m_shown)
   {
-    last = shown;
+    m_shown = shown;
     m_wave->setSound(shown);
   }
 }
@@ -580,6 +654,29 @@ void MainWindow::openProject()
 
 // A project is a folder: project.json (the values by address, the presets
 // with their fades), and the sounds it plays, copied in sounds/
+namespace
+{
+constexpr int project_version = 1;
+
+// Copies a sound into the project unless the copy there is as big and as new
+// as it is; false when it could not
+bool copySound(const QString& from, const QString& to)
+{
+  const QFileInfo src(from), dst(to);
+  if(src.canonicalFilePath() == dst.canonicalFilePath())
+    return true;
+  if(dst.exists() && dst.size() == src.size() && dst.lastModified() >= src.lastModified())
+    return true;
+  // Copied beside, then renamed: a copy that stops halfway never replaces a whole one
+  const QString part = to + ".part";
+  QFile::remove(part);
+  if(!QFile::copy(from, part))
+    return false;
+  QFile::remove(to);
+  return QFile::rename(part, to);
+}
+}
+
 bool MainWindow::saveProject(bool ask)
 {
   QString dir = m_project;
@@ -598,16 +695,14 @@ bool MainWindow::saveProject(bool ask)
     return false;
   }
 
+  QStringList failed;
   const auto copyTo = [&](const QString& from, const QString& rel) {
-    const QString to = root.filePath(rel);
-    if(QFileInfo(from).canonicalFilePath() == QFileInfo(to).canonicalFilePath())
-      return;
-    QFile::remove(to);
-    QFile::copy(from, to);
+    if(!copySound(from, root.filePath(rel)))
+      failed << from;
   };
 
   QJsonObject o;
-  o["version"] = 1;
+  o["version"] = project_version;
   QJsonObject values;
   for(const Def& d : defs)
     values[d.address] = m_host.get(d.id);
@@ -632,18 +727,25 @@ bool MainWindow::saveProject(bool ask)
     o["folder"] = "sounds/folder";
     o["folder_files"] = files;
   }
+  if(!failed.isEmpty())
+  {
+    QMessageBox::warning(this, "Krumb",
+        tr("Not saved: %n sound(s) could not be copied (is the disk full?)\n%1", nullptr, int(failed.size()))
+            .arg(failed.join('\n')));
+    return false;
+  }
   QJsonArray presets;
   for(const auto& p : m_presets->presets())
     presets.append(QJsonDocument::fromJson(QByteArray::fromStdString(p.toJson())).object());
   o["presets"] = presets;
 
-  QFile f(root.filePath("project.json"));
-  if(!f.open(QIODevice::WriteOnly))
+  // All of project.json or the one there before, never half of it
+  QSaveFile f(root.filePath("project.json"));
+  if(!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(o).toJson()) < 0 || !f.commit())
   {
     QMessageBox::warning(this, "Krumb", tr("Cannot write %1").arg(f.fileName()));
     return false;
   }
-  f.write(QJsonDocument(o).toJson());
   setProjectPath(dir);
   statusBar()->showMessage(tr("Saved %1").arg(dir), 4000);
   return true;
@@ -657,8 +759,21 @@ void MainWindow::readProject(const QString& dir)
     QMessageBox::warning(this, "Krumb", tr("%1 is not a Krumb project").arg(dir));
     return;
   }
-  const auto o = QJsonDocument::fromJson(f.readAll()).object();
-  m_loading_project = true;
+  QJsonParseError parse;
+  const auto doc = QJsonDocument::fromJson(f.readAll(), &parse);
+  if(parse.error != QJsonParseError::NoError || !doc.isObject())
+  {
+    QMessageBox::warning(this, "Krumb", tr("%1 cannot be read: %2").arg(dir, parse.errorString()));
+    return;
+  }
+  const auto o = doc.object();
+  if(o["version"].toInt() != project_version)
+  {
+    QMessageBox::warning(this, "Krumb",
+        tr("%1 was saved as version %2 of the project format; this Krumb reads version %3")
+            .arg(dir).arg(o["version"].toInt()).arg(project_version));
+    return;
+  }
   const auto values = o["values"].toObject();
   for(const Def& d : defs)
     set(d.id, values.contains(d.address) ? values[d.address].toDouble(d.def) : d.def, From::Project);
@@ -673,9 +788,9 @@ void MainWindow::readProject(const QString& dir)
   const QDir root(dir);
   if(o.contains("file"))
     loadFile(root.filePath(o["file"].toString()));
+  // The Source the project saved stays, whenever the folder is read
   if(o.contains("folder"))
-    loadFolder(root.filePath(o["folder"].toString()));
+    loadFolder(root.filePath(o["folder"].toString()), false);
   setProjectPath(dir);
-  QTimer::singleShot(1500, this, [this] { m_loading_project = false; });
 }
 }

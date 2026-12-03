@@ -42,6 +42,21 @@ struct Def
   const char* help;
 };
 
+//! What a number is in, shown after it (the controls that are a fraction or a count have none)
+constexpr const char* unitOf(P id) noexcept
+{
+  switch(id)
+  {
+    case Tempo: return " BPM";
+    case DurationTime: return " s";
+    case Density:
+    case Rate:
+    case Scan:
+    case Gain: return " \u00d7";
+    default: return "";
+  }
+}
+
 inline constexpr Def defs[Count] = {
   {Source, "sound/source", "Source", "Sound", Kind::Choice, 0, 1, 0, 0, 1, "file,folder", "File,Folder", "Where the sound comes from: one sound file, or a folder of them"},
   {FolderIndex, "sound/file", "Sound in folder", "Sound", Kind::Int, 0, 4095, 0, 0, 1, nullptr, nullptr, "The file of the folder that plays, by its number"},

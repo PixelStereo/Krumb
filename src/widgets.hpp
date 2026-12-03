@@ -1,5 +1,6 @@
 #pragma once
 #include "host.hpp"
+#include "spread.hpp"
 
 #include <QMouseEvent>
 #include <QStringList>
@@ -18,7 +19,7 @@ class Knob : public QWidget
   Q_OBJECT
 public:
   Knob(const QString& label, double min, double max, double def, int decimals, double skew,
-      bool dial, QWidget* parent = nullptr);
+      bool dial, const QString& unit = {}, QWidget* parent = nullptr);
   void setValue(double v); // no signal
   double value() const { return m_value; }
 signals:
@@ -65,6 +66,24 @@ private:
   int m_wheel{0};
 };
 
+//! The level of the output as a bar from -60 dB to full scale, with the loudest
+//! it has just been and a red end when it went past
+class LevelMeter : public QWidget
+{
+  Q_OBJECT
+public:
+  explicit LevelMeter(QWidget* parent = nullptr);
+  void setLevel(float level, float hold, bool clipped); // linear
+  QSize sizeHint() const override { return {130, 14}; }
+
+protected:
+  void paintEvent(QPaintEvent*) override;
+
+private:
+  float m_level{0.f}, m_hold{0.f};
+  bool m_clip{false};
+};
+
 //! The sound, its region and the window of the grains, as Granola's own panel
 //! draws them
 class WaveformView : public QWidget
@@ -89,14 +108,20 @@ private:
   void rebuild();
   double regionLo() const;
   double regionLen() const;
+  double keepFactor() const;
   double partOfRegion() const; // what a grain reads, a part of the region
   double shownPos() const;
+  SpreadSettings spreadSettings() const;
   double xOfRegion(double rel) const { return rel * 0 + (regionLo() + rel * regionLen()) * width(); }
   enum class Drag { None, Start, End, Position, Duration } m_drag{Drag::None};
 
   Host& m_host;
   std::shared_ptr<Sound> m_sound;
   std::vector<std::vector<float>> m_lo, m_hi; // per channel, per pixel column
+  GrainSpread m_spread;                            // where the grains start, end and read
+  SpreadSettings m_spread_key;
+  int m_spread_bins{0};
+  bool m_spread_known{false};
 };
 
 //! The window of a grain, from the shape the processor plays; click or drag on

@@ -10,6 +10,7 @@
 
 #include <QComboBox>
 #include <QLabel>
+#include <QWidget>
 #include <QMainWindow>
 #include <QTimer>
 #include <array>
@@ -46,9 +47,11 @@ private:
   void chooseFile();
   void chooseFolder();
   void loadFile(const QString& path);
-  void loadFolder(const QString& dir);
+  void loadFolder(const QString& dir, bool select = true); // select: switches Source to Folder
   void setLibrary(std::shared_ptr<Library> lib);
   void showSound();
+  void showPeak();
+  void updateEnabled();
   void reloadSounds();
 
   void newProject();
@@ -76,6 +79,12 @@ private:
   pxs::presetview::PresetView* m_presets{};
   QTimer m_timer;
   std::array<std::function<void(double)>, Count> m_refresh;
-  bool m_loading_project{false};
+  QString m_quiet_folder; // a folder being read back (a project, a new rate): it does not switch Source
+  std::shared_ptr<Sound> m_shown;
+  std::array<QWidget*, Count> m_widget{}; // what draws each control, and its caption
+  std::array<QWidget*, Count> m_caption{};
+  LevelMeter* m_meter{};
+  float m_peak_hold{0.f}, m_peak_top{0.f};
+  int m_clip_ticks{0};
 };
 }

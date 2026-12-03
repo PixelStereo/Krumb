@@ -75,6 +75,7 @@ void ChoiceField::paintEvent(QPaintEvent*)
 {
   QPainter p(this);
   p.setRenderHint(QPainter::Antialiasing);
+  p.setOpacity(isEnabled() ? 1. : 0.4);
   const auto pal = pxs::current();
   const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
   p.setPen(QPen(hasFocus() ? pal.link : pal.border, 1));
@@ -172,6 +173,55 @@ void ChoiceField::keyPressEvent(QKeyEvent* e)
   }
 }
 
+// ---------------------------------------------------------------- LevelMeter
+LevelMeter::LevelMeter(QWidget* parent) : QWidget{parent}
+{
+  setFixedSize(130, 14);
+}
+
+void LevelMeter::setLevel(float level, float hold, bool clipped)
+{
+  if(level == m_level && hold == m_hold && clipped == m_clip)
+    return;
+  m_level = level;
+  m_hold = hold;
+  m_clip = clipped;
+  update();
+}
+
+void LevelMeter::paintEvent(QPaintEvent*)
+{
+  QPainter p(this);
+  const auto pal = pxs::current();
+  const QRectF r = QRectF(rect()).adjusted(0.5, 2.5, -0.5, -2.5);
+  p.setPen(QPen(pal.border, 1));
+  p.setBrush(pal.dark);
+  p.drawRoundedRect(r, 2, 2);
+  // -60 dB at the left, 0 at the right
+  const auto at = [&](float v) {
+    const double db = v > 1e-3f ? 20. * std::log10(double(v)) : -60.;
+    return r.left() + std::clamp((db + 60.) / 60., 0., 1.) * r.width();
+  };
+  QLinearGradient g(r.left(), 0, r.right(), 0);
+  g.setColorAt(0., pal.ok);
+  g.setColorAt(0.75, pal.warn);
+  g.setColorAt(1., pal.bad);
+  p.setPen(Qt::NoPen);
+  p.setBrush(g);
+  p.drawRect(QRectF(r.left() + 1, r.top() + 1, std::max(at(m_level) - r.left() - 1, 0.), r.height() - 2));
+  if(m_hold > 1e-3f)
+  {
+    p.setPen(QPen(pal.text, 1.5));
+    p.drawLine(QPointF(at(m_hold), r.top() + 1), QPointF(at(m_hold), r.bottom() - 1));
+  }
+  if(m_clip)
+  {
+    p.setPen(Qt::NoPen);
+    p.setBrush(pal.bad);
+    p.drawRect(QRectF(r.right() - 6, r.top() + 1, 5, r.height() - 2));
+  }
+}
+
 // ---------------------------------------------------------------- Knob
 class Knob::Dial : public QWidget
 {
@@ -197,6 +247,7 @@ protected:
   {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
+    p.setOpacity(isEnabled() ? 1. : 0.35);
     const auto pal = pxs::current();
     p.setPen(Qt::NoPen);
     p.setBrush(pal.dark);
@@ -240,7 +291,7 @@ private:
 };
 
 Knob::Knob(const QString& label, double min, double max, double def, int decimals, double skew,
-    bool dial, QWidget* parent)
+    bool dial, const QString& unit, QWidget* parent)
     : QWidget(parent)
     , m_value{def}
 {
@@ -260,9 +311,11 @@ Knob::Knob(const QString& label, double min, double max, double def, int decimal
   m_field->setNumberOnly(true);
   m_field->setRange(min, max);
   m_field->setDecimals(decimals);
+  if(!unit.isEmpty())
+    m_field->setSuffix(unit);
   m_field->setSingleStep(decimals == 0 ? 1. : std::pow(10., -decimals));
   m_field->setValue(def);
-  m_field->setFixedWidth(70);
+  m_field->setFixedWidth(unit.isEmpty() ? 70 : 84);
   connect(m_field, &SliderField::valueEdited, this, [this](double v) {
     m_value = v;
     if(m_dial)
@@ -335,13 +388,40 @@ double WaveformView::regionLen() const
   const double hi = std::clamp(std::max(m_host.get(SampleStart), m_host.get(SampleEnd)), 0., 1.);
   return std::max(hi - regionLo(), 0.0005);
 }
+double WaveformView::keepFactor() const
+{
+  // With Keep time a grain reads as much more of the sound as it plays faster, to last as long
+  return m_host.get(KeepTime) > 0.5 ? std::abs(m_host.get(Rate)) : 1.;
+}
 double WaveformView::partOfRegion() const
 {
   if(m_host.get(DurationMode) < 0.5)
-    return m_host.get(Duration);
+    return m_host.get(Duration) * keepFactor();
   if(!m_sound || m_sound->frames() == 0)
     return 0.;
-  return std::min(m_host.get(DurationTime) * m_sound->rate / (double(m_sound->frames()) * regionLen()), 1.);
+  return m_host.get(DurationTime) * keepFactor() * m_sound->rate / (double(m_sound->frames()) * regionLen());
+}
+SpreadSettings WaveformView::spreadSettings() const
+{
+  SpreadSettings s;
+  s.place = std::clamp(shownPos(), 0., 1.);
+  s.placeDev = m_host.get(PositionDev);
+  s.folds = m_host.scanning();
+  s.foldMode = int(m_host.get(ScanMode));
+  s.regionLo = regionLo();
+  s.regionLen = regionLen();
+  s.timed = m_host.get(DurationMode) > 0.5;
+  s.dur = m_host.get(Duration);
+  const double frames = m_sound ? double(m_sound->frames()) : 0.;
+  s.durPart = frames > 0. ? m_host.get(DurationTime) * m_sound->rate / frames : 0.;
+  s.durDev = m_host.get(DurationDev);
+  s.keepTime = m_host.get(KeepTime) > 0.5;
+  s.rate = m_host.get(Rate);
+  s.rateDev = m_host.get(RateDev);
+  s.semitones = m_host.get(RateSemitones) > 0.5;
+  s.wrap = m_host.get(Loop) > 0.5;
+  s.minLen = frames > 0. ? 2. / frames : 0.0002;
+  return s;
 }
 double WaveformView::shownPos() const
 {
@@ -391,37 +471,134 @@ void WaveformView::paintEvent(QPaintEvent*)
     p.drawPolygon(tri, 3);
   }
 
-  // The window of a grain: from Position, as long as a grain reads
-  const double pos = std::clamp(shownPos(), 0., 1.);
-  const double x0 = (regionLo() + pos * regionLen()) * w;
-  const double x1 = (regionLo() + std::clamp(pos + std::clamp(partOfRegion(), 0., 1.), 0., 1.) * regionLen()) * w;
-  QColor win = accent;
-  win.setAlpha(60);
-  p.fillRect(QRectF(x0, 0, std::max(x1 - x0, 1.), h), win);
-  p.setPen(QPen(accent.lighter(130), 1));
-  p.drawLine(QPointF(x0, 0), QPointF(x0, h));
-  p.drawLine(QPointF(x1, 0), QPointF(x1, h));
-
-  // The deviations as whiskers: position around the start at the top,
-  // duration around the end at the bottom (two of the deviation's sigma)
-  QColor wc = accent.lighter(150);
-  wc.setAlpha(210);
-  p.setPen(QPen(wc, 1));
-  const auto whisker = [&](double xa, double xb, double y) {
-    p.drawLine(QPointF(xa, y), QPointF(xb, y));
-    p.drawLine(QPointF(xa, y - 3), QPointF(xa, y + 3));
-    p.drawLine(QPointF(xb, y - 3), QPointF(xb, y + 3));
-  };
-  if(const double pj = m_host.get(PositionDev) / 2. * regionLen() * w; pj > 0.5)
-    whisker(x0 - pj, x0 + pj, 12);
-  if(m_host.get(DurationMode) > 0.5)
+  // Where the grains of these settings start, end and read, worked out as the
+  // processor draws each grain, so that every deviation shows its effect
+  const SpreadSettings st = spreadSettings();
+  if(!m_spread_known || st != m_spread_key || w != m_spread_bins)
   {
-    const double f = std::exp2(m_host.get(DurationDev) / 2.);
-    if(m_host.get(DurationDev) > 0. && (x1 - x0) * (f - 1. / f) > 1.)
-      whisker(x0 + (x1 - x0) / f, x0 + (x1 - x0) * f, h - 6);
+    m_spread.compute(st, w);
+    m_spread_key = st;
+    m_spread_bins = w;
+    m_spread_known = true;
   }
-  else if(const double dj = m_host.get(DurationDev) / 2. * regionLen() * w; dj > 0.5)
-    whisker(x1 - dj, x1 + dj, h - 6);
+  const GrainSpread& sp = m_spread;
+  const QColor startColor = accent.lighter(135);
+  const QColor endColor = QColor("#5BB6E8");
+
+  // The sound the grains read, lit by how often they read it
+  for(int x = 0; x < w; x++)
+  {
+    const float c = sp.cover[std::size_t(x)];
+    if(c <= 0.001f)
+      continue;
+    QColor t = pal.text;
+    t.setAlpha(int(10 + 70 * std::sqrt(c)));
+    p.fillRect(QRectF(x, 0, 1, h), t);
+  }
+
+  const double nominalStart = (regionLo() + std::clamp(shownPos(), 0., 1.) * regionLen()) * w;
+  const double nominalEnd = std::clamp(nominalStart / w + partOfRegion() * regionLen(), 0., regionLo() + regionLen()) * w;
+
+  // Starts above, ends below: the share of grains that start (end) at each place, with where 95 % of them are
+  const double band = 30.;
+  const auto bell = [&](const std::vector<float>& d, bool top, const QColor& color) {
+    float peak = 0.f;
+    for(float v : d)
+      peak = std::max(peak, v);
+    if(peak <= 0.f)
+      return;
+    // Smoothed over a few pixels: the draws are many, the pixels more
+    std::vector<float> sm(d.size());
+    const int r = std::max(2, int(d.size()) / 120);
+    for(int x = 0; x < int(d.size()); x++)
+    {
+      float sum = 0.f;
+      int n = 0;
+      for(int k = std::max(0, x - r); k <= std::min(int(d.size()) - 1, x + r); k++, n++)
+        sum += d[std::size_t(k)];
+      sm[std::size_t(x)] = sum / float(n);
+    }
+    float smooth_peak = 0.f;
+    for(float v : sm)
+      smooth_peak = std::max(smooth_peak, v);
+    QPainterPath path;
+    const double base = top ? band : h - band;
+    path.moveTo(0, base);
+    for(int x = 0; x < int(sm.size()); x++)
+      path.lineTo(x + 0.5, base + (top ? -1. : 1.) * (sm[std::size_t(x)] / smooth_peak) * (band - 4.));
+    path.lineTo(sm.size(), base);
+    QColor fill = color;
+    fill.setAlpha(110);
+    p.setBrush(fill);
+    p.setPen(QPen(color, 1));
+    p.drawPath(path);
+  };
+  const bool spreadStarts = st.placeDev > 0. || st.folds;
+  const bool spreadEnds = st.placeDev > 0. || st.durDev > 0. || (st.keepTime && st.rateDev > 0.);
+  if(st.placeDev > 0.)
+    bell(sp.starts, true, startColor);
+  if(spreadEnds)
+    bell(sp.ends, false, endColor);
+
+  // The mean grain: from where it starts to where it ends
+  QColor win = accent;
+  win.setAlpha(50);
+  p.setPen(Qt::NoPen);
+  p.setBrush(win);
+  p.drawRect(QRectF(nominalStart, band, std::max(nominalEnd - nominalStart, 1.), h - 2 * band));
+  p.setBrush(Qt::NoBrush);
+  p.setPen(QPen(startColor, 1.5));
+  p.drawLine(QPointF(nominalStart, 0), QPointF(nominalStart, h));
+  p.setPen(QPen(endColor, 1.5));
+  p.drawLine(QPointF(nominalEnd, 0), QPointF(nominalEnd, h));
+
+  // Brackets: where 95 % of the grains start, where 95 % end, the thin ones the farthest
+  const auto bracket = [&](double a, double b, double amin, double amax, double y, const QColor& color) {
+    if((b - a) * w < 1.)
+      return;
+    p.setPen(QPen(color, 1, Qt::DotLine));
+    p.drawLine(QPointF(amin * w, y), QPointF(amax * w, y));
+    p.setPen(QPen(color, 2));
+    p.drawLine(QPointF(a * w, y), QPointF(b * w, y));
+    p.drawLine(QPointF(a * w, y - 4), QPointF(a * w, y + 4));
+    p.drawLine(QPointF(b * w, y - 4), QPointF(b * w, y + 4));
+  };
+  if(spreadStarts)
+    bracket(sp.startLo, sp.startHi, sp.startMin, sp.startMax, band + 4, startColor);
+  if(spreadEnds)
+    bracket(sp.endLo, sp.endHi, sp.endMin, sp.endMax, h - band - 4, endColor);
+
+  // What each colour is, on a chip of its own so that the curves do not hide it
+  QFont small = font();
+  small.setPointSizeF(std::max(small.pointSizeF() * 0.85, 7.));
+  p.setFont(small);
+  const QString legendStart = tr("\u25CF start"), legendEnd = tr("\u25CF end"), legendHelp = tr("brighter = read more often");
+  const QFontMetrics fm(small);
+  const int gap = 10;
+  const int lw = fm.horizontalAdvance(legendStart) + fm.horizontalAdvance(legendEnd) + fm.horizontalAdvance(legendHelp) + 4 * gap;
+  const QRectF chip(w - lw - 8, 6, lw, 16);
+  QColor chipColor = pal.base.darker(150);
+  chipColor.setAlpha(215);
+  p.setPen(Qt::NoPen);
+  p.setBrush(chipColor);
+  p.drawRoundedRect(chip, 4, 4);
+  double lx = chip.left() + gap;
+  p.setPen(startColor);
+  p.drawText(QRectF(lx, chip.top(), 200, chip.height()), Qt::AlignLeft | Qt::AlignVCenter, legendStart);
+  lx += fm.horizontalAdvance(legendStart) + gap;
+  p.setPen(endColor);
+  p.drawText(QRectF(lx, chip.top(), 200, chip.height()), Qt::AlignLeft | Qt::AlignVCenter, legendEnd);
+  lx += fm.horizontalAdvance(legendEnd) + gap;
+  p.setPen(pal.muted);
+  p.drawText(QRectF(lx, chip.top(), 300, chip.height()), Qt::AlignLeft | Qt::AlignVCenter, legendHelp);
+  p.setFont(font());
+  if(m_host.get(DurationMode) < 0.5)
+  {
+    p.setPen(Qt::NoPen);
+    p.setBrush(endColor);
+    const QPointF tab[] = {{nominalEnd - 4, double(h)}, {nominalEnd + 4, double(h)}, {nominalEnd, double(h - 7)}};
+    p.drawPolygon(tab, 3);
+  }
 
   // One bar per playing grain, the full height, as bright as its window
   const int heads = m_host.headCount();
@@ -470,7 +647,7 @@ void WaveformView::mouseMoveEvent(QMouseEvent* e)
     case Drag::Position: emit valueEdited(Position, std::clamp((x - regionLo()) / regionLen(), 0., 1.)); break;
     case Drag::Duration: {
       const double pos = std::clamp(m_host.get(Position), 0., 1.);
-      emit valueEdited(Duration, std::clamp((x - regionLo()) / regionLen() - pos, 0., 1.));
+      emit valueEdited(Duration, std::clamp(((x - regionLo()) / regionLen() - pos) / std::max(keepFactor(), 1e-3), 0., 1.));
       break;
     }
     case Drag::None: {
