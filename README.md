@@ -36,7 +36,7 @@ git clone --recurse-submodules <this repository>
 ```
 
 or `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build`. Qt 6.4 or later with Multimedia.
-`third_party/pxs-qt` is pinned to its release tag v0.71.0 (which pins pxs-core v0.25.0).
+`third_party/pxs-qt` is pinned to its release tag v0.72.0 (which pins pxs-core v0.25.0).
 
 ## Releases
 

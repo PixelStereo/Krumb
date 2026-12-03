@@ -437,8 +437,21 @@ void WaveformView::paintEvent(QPaintEvent*)
   p.fillRect(rect(), pal.base.darker(125));
   if(!m_sound || m_lo.empty())
   {
+    p.setRenderHint(QPainter::Antialiasing);
+    QColor edge = pal.muted;
+    edge.setAlpha(110);
+    p.setPen(QPen(edge, 1.5, Qt::DashLine));
+    p.setBrush(Qt::NoBrush);
+    p.drawRoundedRect(QRectF(rect()).adjusted(14, 14, -14, -14), 12, 12);
+    QFont big = font();
+    big.setPointSizeF(big.pointSizeF() * 1.35);
+    p.setFont(big);
+    p.setPen(pal.text);
+    p.drawText(QRect(0, 0, w, h / 2 + 8), Qt::AlignHCenter | Qt::AlignBottom, tr("Drop a sound or a folder here"));
+    p.setFont(font());
     p.setPen(pal.muted);
-    p.drawText(rect(), Qt::AlignCenter, tr("Drop a sound file or a folder here, or use Open"));
+    p.drawText(QRect(0, h / 2 + 14, w, h / 2), Qt::AlignHCenter | Qt::AlignTop,
+        tr("or use Open file / Open folder\nWAV · AIFF · MP3 · FLAC · M4A"));
     return;
   }
 
@@ -600,16 +613,50 @@ void WaveformView::paintEvent(QPaintEvent*)
     p.drawPolygon(tab, 3);
   }
 
-  // One bar per playing grain, the full height, as bright as its window
+  // Each playing grain: a faint line at where it reads, and a dot as big and bright as its window, at a height of its own
   const int heads = m_host.headCount();
+  p.setRenderHint(QPainter::Antialiasing);
   for(int i = 0; i < heads; i++)
   {
-    QColor c = Qt::white;
-    c.setAlpha(int(64 + m_host.headAmp(i) * 191));
-    p.setPen(QPen(c, 1));
+    const double amp = m_host.headAmp(i);
     const double x = std::round(m_host.headPos(i) * w) + 0.5;
+    QColor line = Qt::white;
+    line.setAlpha(int(18 + amp * 50));
+    p.setPen(QPen(line, 1));
     p.drawLine(QPointF(x, 0), QPointF(x, h));
+    QColor dot = pal.ok;
+    dot.setAlpha(int(90 + amp * 165));
+    const double y = band + 8 + std::fmod(i * 0.6180339887, 1.) * (h - 2 * band - 16);
+    p.setPen(Qt::NoPen);
+    p.setBrush(dot);
+    p.drawEllipse(QPointF(x, y), 2. + 3. * amp, 2. + 3. * amp);
   }
+
+  // The point under the cursor, in seconds
+  if(m_hover >= 0 && m_hover < w && m_drag == Drag::None)
+  {
+    QColor hv = pal.text;
+    hv.setAlpha(70);
+    p.setPen(QPen(hv, 1, Qt::DotLine));
+    p.drawLine(QPointF(m_hover, 0), QPointF(m_hover, h));
+    const QString t = QString::number(m_hover / w * m_sound->seconds(), 'f', 2) + " s";
+    const QFontMetrics fmh(font());
+    const double tw = fmh.horizontalAdvance(t) + 10;
+    const double tx = std::clamp(m_hover + 6, 4., w - tw - 4.);
+    QColor bg = pal.base.darker(150);
+    bg.setAlpha(225);
+    p.setPen(Qt::NoPen);
+    p.setBrush(bg);
+    p.drawRoundedRect(QRectF(tx, h / 2. - 9, tw, 18), 4, 4);
+    p.setPen(pal.text);
+    p.drawText(QRectF(tx, h / 2. - 9, tw, 18), Qt::AlignCenter, t);
+  }
+
+  // What the grains are doing, in numbers
+  p.setPen(pal.muted);
+  p.drawText(QRect(10, 24, w - 20, 16), Qt::AlignLeft | Qt::AlignVCenter,
+      tr("Position %1 \u00b1 %2 %  \u00b7  %n grain(s) playing", nullptr, heads)
+          .arg(m_host.get(Position), 0, 'f', 2).arg(int(std::round(m_host.get(PositionDev) * 100))));
 
   p.setPen(pal.muted);
   p.drawText(QRect(10, 6, w - 20, 16), Qt::AlignLeft | Qt::AlignVCenter,
@@ -639,6 +686,8 @@ void WaveformView::mousePressEvent(QMouseEvent* e)
 
 void WaveformView::mouseMoveEvent(QMouseEvent* e)
 {
+  m_hover = e->position().x();
+  update();
   const double w = std::max(width(), 1), x = std::clamp(e->position().x() / w, 0., 1.);
   switch(m_drag)
   {

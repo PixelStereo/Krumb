@@ -163,7 +163,7 @@ void MainWindow::build()
   srow->addWidget(openFolder);
 
   m_wave = new WaveformView(m_host);
-  m_wave->setMinimumHeight(200); // room for the curves of the deviations above and below
+  m_wave->setMinimumHeight(240); // room for the curves of the deviations above and below
   connect(m_wave, &WaveformView::valueEdited, this, [this](int p, double v) { set(P(p), v, From::Panel); });
 
   const auto addChoice = [&](QBoxLayout* into, const Def& d) {

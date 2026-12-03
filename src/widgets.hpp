@@ -93,7 +93,7 @@ public:
   explicit WaveformView(Host& host, QWidget* parent = nullptr);
   void setSound(std::shared_ptr<Sound> sound);
   void sync() { update(); }
-  QSize sizeHint() const override { return {900, 240}; }
+  QSize sizeHint() const override { return {900, 300}; }
 signals:
   void valueEdited(int param, double value);
 
@@ -102,6 +102,11 @@ protected:
   void mousePressEvent(QMouseEvent*) override;
   void mouseMoveEvent(QMouseEvent*) override;
   void mouseReleaseEvent(QMouseEvent*) override { m_drag = Drag::None; }
+  void leaveEvent(QEvent*) override
+  {
+    m_hover = -1;
+    update();
+  }
   void resizeEvent(QResizeEvent*) override { rebuild(); }
 
 private:
@@ -116,6 +121,7 @@ private:
   enum class Drag { None, Start, End, Position, Duration } m_drag{Drag::None};
 
   Host& m_host;
+  double m_hover{-1}; // x of the cursor over the sound
   std::shared_ptr<Sound> m_sound;
   std::vector<std::vector<float>> m_lo, m_hi; // per channel, per pixel column
   GrainSpread m_spread;                            // where the grains start, end and read
