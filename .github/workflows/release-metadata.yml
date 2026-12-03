@@ -3,7 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   release:
-    types: [published, edited, deleted]
+    types: [edited, deleted]
 permissions:
   contents: write
 jobs:
