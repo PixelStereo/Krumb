@@ -1,0 +1,276 @@
+#include "host.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace app
+{
+void Library::finish()
+{
+  views.clear();
+  names.clear();
+  for(auto& s : folder)
+    names.push_back(s->name);
+  for(std::size_t i = 0; i < folder.size(); i++)
+  {
+    auto& s = *folder[i];
+    s.finish();
+    halp::sound_view v;
+    v.name = names[i];
+    v.data = s.ptrs.data();
+    v.frames = int64_t(s.frames());
+    v.channels = s.channels();
+    v.rate = int32_t(s.rate);
+    v.status = halp::sound_status::ready;
+    v.pins = &s.pins;
+    v.requested = &s.requested;
+    views.push_back(v);
+  }
+  if(file)
+    file->finish();
+}
+
+bool Library::pinned() const
+{
+  for(auto& s : folder)
+    if(s->pins.load(std::memory_order_acquire) > 0)
+      return true;
+  return false;
+}
+
+Host::Host()
+{
+  for(int i = 0; i < Count; i++)
+    m_values[i].store(float(defs[i].def));
+  m_applied.fill(std::nanf(""));
+  g = std::make_unique<Granola::Granola>();
+  setOutputs(2);
+  g->outputs.audio.request_channels = [this](int n) { setOutputs(n); };
+  g->send_message = [this](Granola::Granola::processor_to_ui m) {
+    if(auto* h = std::get_if<Granola::Granola::playheads>(&m.message))
+    {
+      const int n = std::min<int>(h->count, heads);
+      for(int i = 0; i < n; i++)
+      {
+        m_head_pos[i].store(h->pos[i], std::memory_order_relaxed);
+        m_head_amp[i].store(h->amp[i], std::memory_order_relaxed);
+      }
+      m_head_count.store(n, std::memory_order_relaxed);
+      m_scanning.store(h->scanning, std::memory_order_relaxed);
+      m_scan.store(h->scan, std::memory_order_relaxed);
+    }
+    else if(auto* c = std::get_if<Granola::Granola::current_sound>(&m.message))
+      m_current.store(c->index, std::memory_order_relaxed);
+  };
+  configure(48000);
+}
+
+Host::~Host() = default;
+
+void Host::setOutputs(int n)
+{
+  n = std::clamp(n, 1, 1024);
+  if(n > int(m_out.size()))
+  {
+    m_out.resize(n, std::vector<double>(block));
+    m_out_ptrs.clear();
+    for(auto& c : m_out)
+      m_out_ptrs.push_back(c.data());
+  }
+  g->outputs.audio.samples = m_out_ptrs.data();
+  g->outputs.audio.channels = n;
+  m_outputs.store(n, std::memory_order_relaxed);
+}
+
+void Host::configure(double rate)
+{
+  m_rate = rate;
+  applyParams();
+  g->inputs.num_voices.update(*g);
+  g->prepare({.rate = rate, .frames = block});
+}
+
+void Host::midi(uint8_t status, uint8_t d1, uint8_t d2)
+{
+  std::lock_guard lock{m_midi_lock};
+  if(m_midi_in.size() < 4096)
+    m_midi_in.push_back({status, d1, d2});
+}
+
+void Host::setLibrary(std::shared_ptr<Library> lib)
+{
+  lib->finish();
+  std::lock_guard lock{m_lock};
+  m_pending = std::move(lib);
+  m_has_pending.store(true, std::memory_order_release);
+}
+
+void Host::collect()
+{
+  std::lock_guard lock{m_lock};
+  std::erase_if(m_trash, [](const std::shared_ptr<Library>& l) {
+    return !l->pinned() && l.use_count() == 1;
+  });
+}
+
+void Host::takeLibrary() noexcept
+{
+  if(!m_has_pending.load(std::memory_order_acquire))
+    return;
+  std::unique_lock lock{m_lock, std::try_to_lock};
+  if(!lock.owns_lock())
+    return;
+  if(m_lib)
+    m_trash.push_back(std::move(m_lib)); // its sounds outlive the grains that pin them
+  m_lib = std::move(m_pending);
+  m_has_pending.store(false, std::memory_order_release);
+
+  auto& s = g->inputs.sound.soundfile;
+  if(m_lib->file && m_lib->file->channels() > 0)
+  {
+    s.data = m_lib->file->ptrs.data();
+    s.frames = int64_t(m_lib->file->frames());
+    s.channels = m_lib->file->channels();
+    s.rate = int32_t(m_lib->file->rate);
+  }
+  else
+    s = {};
+  g->inputs.sounds.files = {std::span<const halp::sound_view>(m_lib->views), m_lib->folderPath, m_lib->generation};
+  g->inputs.sound.update(*g); // asks for the outputs the sound needs
+}
+
+void Host::applyParams() noexcept
+{
+  auto& in = g->inputs;
+  const auto v = [&](P p) { return m_values[p].load(std::memory_order_relaxed); };
+  const auto choice = [&](P p, auto& field) {
+    using E = std::decay_t<decltype(field.value)>;
+    field.value = static_cast<E>(std::clamp(int(v(p)), 0, int(defs[p].max)));
+  };
+
+  choice(Source, in.source);
+  in.sound_file.value = std::to_string(int(v(FolderIndex)));
+  choice(SoundOrder, in.order);
+  choice(ScanFolder, in.scan_folder);
+  in.src_channels.value = int(v(SrcChannels));
+  in.channel_offset.value = int(v(ChannelOffset));
+
+  in.playing.value = v(Continuous) > 0.5f;
+  in.density.value = v(Density);
+  in.dens_j.value = v(DensityDev);
+  in.num_voices.value = int(v(MaxVoices));
+  in.velocity.value = v(Velocity);
+  in.low_note.value = int(v(LowNote));
+  in.high_note.value = int(v(HighNote));
+  {
+    static constexpr halp::grid_value grids[] = {
+        {}, halp::grid_value::note(1. / 64), halp::grid_value::note(1. / 32),
+        halp::grid_value::note(1. / 16), halp::grid_value::note(1. / 8),
+        halp::grid_value::note(1. / 4), halp::grid_value::note(1. / 2),
+        halp::grid_value::note(1.), halp::grid_value::bars(1), halp::grid_value::bars(2),
+        halp::grid_value::bars(4), halp::grid_value::seconds(0.1), halp::grid_value::seconds(0.25),
+        halp::grid_value::seconds(0.5), halp::grid_value::seconds(1.), halp::grid_value::seconds(2.),
+        halp::grid_value::seconds(4.)};
+    in.quantize.value = grids[std::clamp(int(v(Quantize)), 0, 16)];
+  }
+  choice(QuantizeMode, in.quantize_mode);
+  choice(OnMidi, in.on_midi);
+  in.keep_time.value = v(KeepTime) > 0.5f;
+
+  in.pos.value = v(Position);
+  in.pos_j.value = v(PositionDev);
+  in.scan.value = v(Scan);
+  choice(ScanMode, in.scan_mode);
+  in.dur.value = v(Duration);
+  in.dur_j.value = v(DurationDev);
+  choice(DurationMode, in.dur_mode);
+  in.dur_time.value = v(DurationTime);
+  in.sample_start.value = v(SampleStart);
+  in.sample_end.value = v(SampleEnd);
+  in.loopmode.value = v(Loop) > 0.5f;
+
+  in.rate.value = v(Rate);
+  in.rate_j.value = v(RateDev);
+  in.rate_j_semitones.value = v(RateSemitones) > 0.5f;
+  in.reverse_chance.value = v(Reverse);
+  choice(Interp, in.interp_type);
+
+  in.gain.value = v(Gain);
+  in.gain_j.value = v(GainDev);
+  in.spread.value = v(Spread);
+  choice(ChannelMode, in.channel_mode);
+  in.out_channels.value = int(v(OutChannels));
+
+  choice(WinMode, in.window_mode);
+  in.win_coefs.value = {v(WinX), v(WinY)};
+
+  // The controls that act when they change, as score tells them
+  if(m_applied[MaxVoices] != v(MaxVoices))
+  {
+    in.num_voices.update(*g);
+    m_applied[MaxVoices] = v(MaxVoices);
+  }
+  if(!m_playing_known || m_applied[Continuous] != v(Continuous))
+  {
+    in.playing.update(*g);
+    m_applied[Continuous] = v(Continuous);
+    m_playing_known = true;
+  }
+}
+
+void Host::render(float* out, int frames, int channels) noexcept
+{
+  std::fill(out, out + std::size_t(frames) * channels, 0.f);
+  int done = 0;
+  while(done < frames)
+  {
+    const int n = std::min(block, frames - done);
+    takeLibrary();
+    applyParams();
+
+    if(m_midi_lock.try_lock())
+    {
+      m_midi_now.swap(m_midi_in);
+      m_midi_in.clear();
+      m_midi_lock.unlock();
+    }
+    auto& bus = g->inputs.midi.midi_messages;
+    bus.clear();
+    for(const auto& m : m_midi_now)
+      bus.push_back(libremidi::message{{m[0], m[1], m[2]}, 0});
+    m_midi_now.clear();
+    g->inputs.trig.value = m_trigger.exchange(false, std::memory_order_relaxed);
+
+    const double tempo = std::clamp(double(m_values[Tempo].load(std::memory_order_relaxed)), 20., 300.);
+    halp::tick_musical t;
+    t.frames = n;
+    t.tempo = tempo;
+    t.signature = {4, 4};
+    t.position_in_frames = m_frames_run;
+    const double per_frame = tempo / 60. / m_rate;
+    t.start_position_in_quarters = double(m_frames_run) * per_frame;
+    t.end_position_in_quarters = double(m_frames_run + n) * per_frame;
+    t.bar_at_start = std::floor(t.start_position_in_quarters / 4.) * 4.;
+    t.bar_at_end = std::floor(t.end_position_in_quarters / 4.) * 4.;
+    t.last_signature_change = 0.;
+
+    const int outs = g->outputs.audio.channels;
+    for(int c = 0; c < outs && c < int(m_out.size()); c++)
+      std::fill_n(m_out[c].data(), n, 0.);
+    (*g)(t);
+
+    const int made = std::min<int>(g->outputs.audio.channels, int(m_out.size()));
+    float* o = out + std::size_t(done) * channels;
+    for(int c = 0; c < std::min(made, channels); c++)
+      for(int s = 0; s < n; s++)
+        o[s * channels + c] = float(std::clamp(m_out[c][s], -1., 1.));
+    // One output only: both sides
+    if(made == 1 && channels > 1)
+      for(int s = 0; s < n; s++)
+        o[s * channels + 1] = o[s * channels];
+
+    m_frames_run += n;
+    done += n;
+  }
+}
+}

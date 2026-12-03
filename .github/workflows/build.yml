@@ -1,0 +1,219 @@
+name: Desktop builds
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Release files are named Krumb-<os>-<arch>-<tag><suffix> (pxs-qt, docs/conventions.md);
+# a build that is not a release says "dev" in place of the tag.
+jobs:
+  macos:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-latest, arch: arm64 }
+          - { runner: macos-15-intel, arch: x64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, submodules: recursive }
+      - uses: jurplel/install-qt-action@v4
+        with: { version: '6.9.3', arch: clang_64, modules: qtmultimedia, cache: true }
+      - name: Build and test
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4
+          ctest --test-dir build --output-on-failure
+      - name: Package and smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          app_name=$(jq -r .name build/application.json)
+          tag=dev; if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
+          archive="dist/Krumb-macos-${{ matrix.arch }}-$tag.zip"
+          scripts=third_party/pxs-qt/scripts
+          cp LICENSE "build/$app_name.app/Contents/Resources/" 2>/dev/null || true
+          "$scripts/package-macos.sh" build/application.json build "$archive"
+          ditto -x -k "$archive" "$RUNNER_TEMP/smoke"
+          codesign --verify --deep --strict "$RUNNER_TEMP/smoke/$app_name.app"
+          QT_QPA_PLATFORM=offscreen PATH=/usr/bin:/bin "$RUNNER_TEMP/smoke/$app_name.app/Contents/MacOS/$app_name" --screenshot "$RUNNER_TEMP/smoke.png"
+          test -s "$RUNNER_TEMP/smoke.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Krumb-macOS-${{ matrix.arch }}
+          path: dist/Krumb-macos-*.zip
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, submodules: recursive }
+      - uses: jurplel/install-qt-action@v4
+        with: { version: '6.9.3', arch: win64_msvc2022_64, modules: qtmultimedia, cache: true }
+      - uses: ilammy/msvc-dev-cmd@v1
+        with: { arch: x64 }
+      - name: Build and test
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel 4
+          ctest --test-dir build -C Release --output-on-failure
+      - name: Installer and smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path dist/package -Force | Out-Null
+          $app = Get-Content build/application.json -Raw | ConvertFrom-Json
+          $appName = $app.name
+          $tag = 'dev'; if ($env:GITHUB_REF_TYPE -eq 'tag') { $tag = $env:GITHUB_REF_NAME }
+          $setup = Join-Path $PWD "dist/Krumb-windows-x64-$tag-Setup.exe"
+          $exe = (Get-ChildItem build -Recurse -Filter "$appName.exe" | Select-Object -First 1).FullName
+          Copy-Item $exe dist/package/
+          windeployqt --release --multimedia --no-compiler-runtime "dist/package/$appName.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item LICENSE dist/package/
+          # The Visual C++ runtime next to the executable: nothing else to install
+          $crt = Get-ChildItem (Join-Path $env:VCToolsRedistDir "x64") -Directory -Filter "Microsoft.VC*.CRT" | Select-Object -First 1
+          if (!$crt) { throw "Microsoft Visual C++ runtime DLLs are missing" }
+          Copy-Item (Join-Path $crt.FullName "*.dll") dist/package/ -Force
+          foreach ($file in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+            if (!(Test-Path "dist/package/$file")) { throw "Missing Windows runtime: $file" }
+          }
+          if (!(Get-ChildItem dist/package -Recurse -File -Filter qwindows.dll)) { throw "Missing Qt Windows platform plugin" }
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $compiler = Join-Path ${env:ProgramFiles(x86)} "NSIS/makensis.exe"
+          & $compiler "/DPRODUCT=Krumb" "/DAPP_VERSION=$($app.version)" "/DAPP_EXE=$appName.exe" "/DPAYLOAD=$PWD\dist\package" "/DOUTPUT=$setup" third_party/pxs-qt/packaging/windows.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Installed in a clean folder, then started
+          $clean = Join-Path $env:RUNNER_TEMP "Krumb installed"
+          $installer = Start-Process -FilePath $setup -ArgumentList "/S /CurrentUser /D=$clean" -Wait -PassThru
+          if ($installer.ExitCode) { throw "Installer failed: $($installer.ExitCode)" }
+          $installed = Join-Path $clean "app/$appName.exe"
+          if (!(Test-Path $installed)) { throw "Installed executable is missing" }
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $shot = Join-Path $env:RUNNER_TEMP "smoke.png"
+          $process = Start-Process -FilePath $installed -WorkingDirectory $clean -ArgumentList "--screenshot `"$shot`"" -Wait -PassThru
+          if ($process.ExitCode -or !(Test-Path $shot)) { throw "Installed app self-test failed: $($process.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with: { name: Krumb-Windows, path: 'dist/Krumb-windows-x64-*-Setup.exe', if-no-files-found: error }
+
+  # Debian 12 (glibc 2.36, Qt 6.4): what Raspberry Pi OS runs, so the AppImage starts on it and on newer systems
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x64, tools: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64, tools: aarch64 }   # the Raspberry Pi 4 and 5
+    runs-on: ${{ matrix.runner }}
+    container: debian:bookworm
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: 1
+    steps:
+      - name: Tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build git ca-certificates wget file patchelf jq \
+            qt6-base-dev qt6-multimedia-dev libqt6multimedia6 qt6-qpa-plugins libgl1-mesa-dev libxkbcommon-dev libasound2-dev \
+            libxcb-cursor0 libfuse2 desktop-file-utils squashfs-tools zsync
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, submodules: recursive }
+      - name: Build and test
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+      - name: AppImage and archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          app_name=$(jq -r .name build/application.json)
+          tag=dev; if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
+          base="dist/Krumb-linux-${{ matrix.arch }}-$tag"
+          wget -q "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-${{ matrix.tools }}.AppImage"
+          wget -q "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-${{ matrix.tools }}.AppImage"
+          chmod +x linuxdeploy-*.AppImage
+          cat > Krumb.desktop <<DESKTOP
+          [Desktop Entry]
+          Type=Application
+          Name=Krumb
+          Comment=Granular synthesizer (the audio engine of Granola)
+          Exec=krumb
+          Icon=krumb
+          Categories=AudioVideo;Audio;
+          DESKTOP
+          sed -i 's/^ *//' Krumb.desktop
+          # A plain icon until the application has its own artwork
+          python3 - <<'PY'
+          import struct, zlib
+          def png(w, h, rgb):
+              raw = b''.join(b'\x00' + bytes(rgb) * w for _ in range(h))
+              def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+              return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+          open('krumb.png', 'wb').write(png(256, 256, (242, 183, 5)))
+          PY
+          cp "build/$app_name" build/krumb
+          export QMAKE=/usr/lib/qt6/bin/qmake6
+          export EXTRA_QT_PLUGINS="multimedia"
+          export LINUXDEPLOY_OUTPUT_VERSION="$tag"
+          ./linuxdeploy-${{ matrix.tools }}.AppImage --appdir AppDir -e build/krumb -d Krumb.desktop -i krumb.png --plugin qt --output appimage
+          mv Krumb*.AppImage "$base.AppImage"
+          tar -czf "$base.tar.gz" -C AppDir .
+          cp LICENSE AppDir/ 2>/dev/null || true
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          export QT_QPA_PLATFORM=offscreen
+          ./dist/Krumb-linux-${{ matrix.arch }}-*.AppImage --screenshot "$RUNNER_TEMP/smoke.png"
+          test -s "$RUNNER_TEMP/smoke.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Krumb-Linux-${{ matrix.arch }}
+          path: |
+            dist/Krumb-linux-*.AppImage
+            dist/Krumb-linux-*.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          t="$GITHUB_REF_NAME"
+          assets=("dist/Krumb-macos-arm64-$t.zip" "dist/Krumb-macos-x64-$t.zip" "dist/Krumb-windows-x64-$t-Setup.exe"
+                  "dist/Krumb-linux-x64-$t.AppImage" "dist/Krumb-linux-x64-$t.tar.gz"
+                  "dist/Krumb-linux-arm64-$t.AppImage" "dist/Krumb-linux-arm64-$t.tar.gz")
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          if gh release view "$t" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$t" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$t" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Krumb $t"
+          fi
+
+  release-metadata:
+    needs: release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-metadata.yml

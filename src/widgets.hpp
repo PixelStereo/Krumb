@@ -1,0 +1,89 @@
+#pragma once
+#include "host.hpp"
+
+#include <QMouseEvent>
+#include <QWidget>
+#include <memory>
+#include <vector>
+
+class SliderField;
+
+namespace app
+{
+//! A control: a dial (or none, for whole numbers) with its label and a number
+//! to drag sideways or double-click and type
+class Knob : public QWidget
+{
+  Q_OBJECT
+public:
+  Knob(const QString& label, double min, double max, double def, int decimals, double skew,
+      bool dial, QWidget* parent = nullptr);
+  void setValue(double v); // no signal
+  double value() const { return m_value; }
+signals:
+  void edited(double v);
+
+private:
+  class Dial;
+  Dial* m_dial{};
+  SliderField* m_field{};
+  double m_value;
+};
+
+//! The sound, its region and the window of the grains, as Granola's own panel
+//! draws them
+class WaveformView : public QWidget
+{
+  Q_OBJECT
+public:
+  explicit WaveformView(Host& host, QWidget* parent = nullptr);
+  void setSound(std::shared_ptr<Sound> sound);
+  void sync() { update(); }
+  QSize sizeHint() const override { return {900, 240}; }
+signals:
+  void valueEdited(int param, double value);
+
+protected:
+  void paintEvent(QPaintEvent*) override;
+  void mousePressEvent(QMouseEvent*) override;
+  void mouseMoveEvent(QMouseEvent*) override;
+  void mouseReleaseEvent(QMouseEvent*) override { m_drag = Drag::None; }
+  void resizeEvent(QResizeEvent*) override { rebuild(); }
+
+private:
+  void rebuild();
+  double regionLo() const;
+  double regionLen() const;
+  double partOfRegion() const; // what a grain reads, a part of the region
+  double shownPos() const;
+  double xOfRegion(double rel) const { return rel * 0 + (regionLo() + rel * regionLen()) * width(); }
+  enum class Drag { None, Start, End, Position, Duration } m_drag{Drag::None};
+
+  Host& m_host;
+  std::shared_ptr<Sound> m_sound;
+  std::vector<std::vector<float>> m_lo, m_hi; // per channel, per pixel column
+};
+
+//! The window of a grain, from the shape the processor plays; click or drag on
+//! it to set its tilt (x) and sharpness (y)
+class WindowView : public QWidget
+{
+  Q_OBJECT
+public:
+  explicit WindowView(QWidget* parent = nullptr) : QWidget(parent) { setMinimumHeight(110); }
+  void set(int shape, double x, double y);
+  QSize sizeHint() const override { return {220, 130}; }
+signals:
+  void edited(double x, double y);
+
+protected:
+  void paintEvent(QPaintEvent*) override;
+  void mousePressEvent(QMouseEvent* e) override { pick(e->position()); }
+  void mouseMoveEvent(QMouseEvent* e) override { pick(e->position()); }
+
+private:
+  void pick(QPointF p);
+  int m_shape{0};
+  double m_x{0.5}, m_y{0.05};
+};
+}
