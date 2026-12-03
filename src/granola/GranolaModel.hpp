@@ -23,6 +23,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <ratio>
 #include <random>
 #include <vector>
 

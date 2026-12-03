@@ -5,7 +5,8 @@
 // avendish, GPL-3.0-or-later.
 #include <algorithm>
 #include <atomic>
-#include <charconv>
+#include <cerrno>
+#include <cstdlib>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <ratio>
 #include <span>
 #include <string>
 #include <string_view>
@@ -488,10 +490,15 @@ struct soundfile_port
 
 [[nodiscard]] inline std::optional<int> folder_index(std::string_view value) noexcept
 {
-  double d{};
-  const auto end = value.data() + value.size();
-  const auto [ptr, ec] = std::from_chars(value.data(), end, d);
-  if(ec != std::errc{} || ptr != end || value.empty())
+  // strtod, not from_chars: Apple's libc++ deletes the floating-point overload
+  // below macOS 13.3
+  if(value.empty())
+    return std::nullopt;
+  const std::string text{value};
+  char* end = nullptr;
+  errno = 0;
+  const double d = std::strtod(text.c_str(), &end);
+  if(errno != 0 || end != text.c_str() + text.size())
     return std::nullopt;
   if(d < 0. || d > 1e6)
     return std::nullopt;
