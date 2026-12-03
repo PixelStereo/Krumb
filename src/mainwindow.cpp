@@ -2,6 +2,7 @@
 
 #include <pxs/core/tree/parameter.h>
 #include <pxs/core/tree/preset.h>
+#include <pxs/RangeKnob.h>
 
 #include <QAction>
 #include <QApplication>
@@ -44,6 +45,24 @@ QStringList split(const char* s) { return s ? QString(s).split(',') : QStringLis
 QString path(const Def& d) { return QStringLiteral("/krumb/") + d.address; }
 
 // The computer keyboard as a piano: a row of keys from C4
+// The Deviation of a control is the spread ring of its dial, not a dial of its own
+P deviationOf(P id)
+{
+  switch(id)
+  {
+    case Density: return DensityDev;
+    case Position: return PositionDev;
+    case Duration: return DurationDev;
+    case Rate: return RateDev;
+    case Gain: return GainDev;
+    default: return Count;
+  }
+}
+bool isDeviation(P id)
+{
+  return id == DensityDev || id == PositionDev || id == DurationDev || id == RateDev || id == GainDev;
+}
+
 int noteOfKey(int key)
 {
   static const QList<int> keys = {Qt::Key_A, Qt::Key_W, Qt::Key_S, Qt::Key_E, Qt::Key_D, Qt::Key_F,
@@ -173,6 +192,26 @@ void MainWindow::build()
     return k;
   };
 
+  const auto addRange = [&](const Def& d, const Def& dev) {
+    auto* k = new pxs::RangeKnob(d.label);
+    k->setRange(d.min, d.max);
+    k->setSkew(d.skew);
+    k->setDecimals(d.decimals);
+    k->setSuffix(QString::fromUtf8(unitOf(d.id)));
+    k->setDefault(d.def);
+    k->setValue(d.def);
+    k->setSpreadEnabled(true);
+    k->setSpread(dev.def);
+    k->setToolTip(QStringLiteral("%1\n%2 (Alt + drag the dial)").arg(d.help, dev.help));
+    const P id = d.id, did = dev.id;
+    connect(k, &pxs::RangeKnob::valueEdited, this, [this, id](double v) { set(id, v, From::Panel); });
+    connect(k, &pxs::RangeKnob::spreadEdited, this, [this, did](double v) { set(did, v, From::Panel); });
+    m_refresh[id] = [k](double v) { k->setValue(v); };
+    m_refresh[did] = [k](double v) { k->setSpread(v); };
+    m_widget[id] = m_widget[did] = k;
+    return k;
+  };
+
   addChoice(srow, defs[Source]);
   {
     auto* box = new QVBoxLayout;
@@ -214,12 +253,13 @@ void MainWindow::build()
     int col = 0, row = 0, extra = 100;
     for(const Def& d : defs)
     {
-      if(QString(d.section) != name || (d.id == WinX || d.id == WinY))
+      if(QString(d.section) != name || (d.id == WinX || d.id == WinY) || isDeviation(d.id))
         continue;
       const P id = d.id;
       if(d.kind == Kind::Float || d.kind == Kind::Int)
       {
-        grid->addWidget(addKnob(d, d.kind == Kind::Float), row, col);
+        const P dev = deviationOf(d.id);
+        grid->addWidget(dev != Count ? static_cast<QWidget*>(addRange(d, defs[dev])) : addKnob(d, d.kind == Kind::Float), row, col, Qt::AlignTop);
         if(++col == 3)
           col = 0, row++;
       }
