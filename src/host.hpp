@@ -76,6 +76,8 @@ public:
   double scanAt() const noexcept { return m_scan.load(std::memory_order_relaxed) / 65535.; }
   int currentFile() const noexcept { return m_current.load(std::memory_order_relaxed); } // in the folder, -1: the file
   int outputs() const noexcept { return m_outputs.load(std::memory_order_relaxed); }
+  //! The loudest sample the output made since the last call, before it was clipped
+  float takePeak() noexcept { return m_peak.exchange(0.f, std::memory_order_relaxed); }
 
   // ---- the audio thread
   void render(float* out, int frames, int channels) noexcept;
@@ -99,6 +101,7 @@ private:
   std::shared_ptr<Library> m_pending;
   std::vector<std::shared_ptr<Library>> m_trash;
   std::atomic<bool> m_has_pending{false};
+  std::atomic<float> m_peak{0.f};
   std::shared_ptr<Library> m_lib;
 
   std::vector<std::array<uint8_t, 3>> m_midi_in, m_midi_now;

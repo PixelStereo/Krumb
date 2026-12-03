@@ -101,6 +101,9 @@ void Host::setLibrary(std::shared_ptr<Library> lib)
 {
   lib->finish();
   std::lock_guard lock{m_lock};
+  // The audio thread puts the library it leaves in m_trash: the room for it is
+  // made here, so that it never allocates
+  m_trash.reserve(m_trash.size() + 2);
   m_pending = std::move(lib);
   m_has_pending.store(true, std::memory_order_release);
 }
@@ -261,9 +264,15 @@ void Host::render(float* out, int frames, int channels) noexcept
 
     const int made = std::min<int>(g->outputs.audio.channels, int(m_out.size()));
     float* o = out + std::size_t(done) * channels;
+    float peak = 0.f;
     for(int c = 0; c < std::min(made, channels); c++)
       for(int s = 0; s < n; s++)
+      {
+        peak = std::max(peak, float(std::abs(m_out[c][s])));
         o[s * channels + c] = float(std::clamp(m_out[c][s], -1., 1.));
+      }
+    if(peak > m_peak.load(std::memory_order_relaxed))
+      m_peak.store(peak, std::memory_order_relaxed);
     // One output only: both sides
     if(made == 1 && channels > 1)
       for(int s = 0; s < n; s++)

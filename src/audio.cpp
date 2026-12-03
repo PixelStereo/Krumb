@@ -85,7 +85,10 @@ bool AudioOutput::start(const AudioSettings& s)
   m_format = f;
   m_host.configure(f.sampleRate());
   m_sink = std::make_unique<QAudioSink>(device, m_format);
-  m_sink->setBufferSize(std::max(256, f.sampleRate() * s.bufferMs / 1000) * f.bytesPerFrame());
+  const int buffer_frames = std::max(256, f.sampleRate() * s.bufferMs / 1000);
+  m_sink->setBufferSize(buffer_frames * f.bytesPerFrame());
+  // What readData converts to Int16 never needs to grow on the audio thread
+  m_block.assign(std::size_t(buffer_frames) * 4 * f.channelCount(), 0.f);
   open(QIODevice::ReadOnly);
   m_sink->start(this);
   if(m_sink->error() != QAudio::NoError)
@@ -110,10 +113,12 @@ qint64 AudioOutput::readData(char* data, qint64 maxlen)
     m_host.render(reinterpret_cast<float*>(data), frames, channels);
     return qint64(frames) * frame_bytes;
   }
-  m_block.resize(std::size_t(frames) * channels);
+  const std::size_t samples = std::size_t(frames) * channels;
+  if(samples > m_block.size())
+    return 0; // more than the sink ever asks for: nothing, rather than an allocation
   m_host.render(m_block.data(), frames, channels);
   auto* o = reinterpret_cast<qint16*>(data);
-  for(std::size_t i = 0; i < m_block.size(); i++)
+  for(std::size_t i = 0; i < samples; i++)
     o[i] = qint16(std::clamp(m_block[i], -1.f, 1.f) * 32767.f);
   return qint64(frames) * frame_bytes;
 }
