@@ -22,6 +22,16 @@
 
 Use **MIDI Learn** to map your hardware, or control KRUMB over **OSC/OSCQuery**. Save presets to morph between sounds and save a `.krumb` project to keep your sounds and settings together. You can also run the engine on [Bela](Bela/README.md) and control it from the desktop app.
 
+### Noise and live audio
+
+In the development build, **Source** also offers **White noise**, **Pink noise**, **Capture** and **Live input**. Choose your interface in **Audio → Audio and MIDI settings…**, then **Arm input**.
+
+- In **Live input**, play the rolling waveform. The right edge is the newest audio.
+- Choose **5**, **10** or **20 seconds**, then click **Freeze history** to play the most recent audio as a fixed sample. Use **Record** and **Stop recording** to capture a take from the moment you press Record.
+- Use **File → Export capture as WAV…** to save the original input audio. Saving a project also stores its capture.
+
+The footer shows a peak meter for each output. Turn computer-keyboard notes on or off from **View**.
+
 ## Where the code comes from
 
 KRUMB adapts the **Granola** engine from the ossia score ecosystem, developed by Pia Baltazar (`bltzr`) and Jean-Michaël Celerier (`jcelerier`). [Granola source](https://github.com/PixelStereo/granola)
