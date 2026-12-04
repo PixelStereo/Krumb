@@ -711,7 +711,9 @@ public:
     float tempo;             // of the tick, for the note values the panel shows
     uint8_t amp[max_heads];  // window amplitude
     uint16_t pos[max_heads]; // position in the current sound
-    uint16_t origin[max_heads], progress[max_heads], milliseconds[max_heads];
+    Grain::ReadPath path[max_heads];
+    uint64_t firstFrame[max_heads];
+    float progress[max_heads], seconds[max_heads];
     uint32_t id[max_heads];
   };
   // The sound that plays from the folder, and whether it could be decoded

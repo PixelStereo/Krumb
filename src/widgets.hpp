@@ -183,9 +183,12 @@ private:
   struct VisualGrain
   {
     uint32_t id;
-    double origin, birth, seconds, lastSeen;
+    Granola::Grain::ReadPath path;
+    uint64_t firstFrame;
+    double birth, seconds, lastSeen, audioProgress;
   };
   QElapsedTimer m_animation;
+  double m_last_animation_frame{};
   std::vector<VisualGrain> m_grains;
   std::vector<std::vector<float>> m_lo, m_hi; // per channel, per pixel column
   GrainSpread m_spread;                            // where the grains start, end and read

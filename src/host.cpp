@@ -109,11 +109,13 @@ Host::Host()
       {
         m_head_pos[i].store(h->pos[i], std::memory_order_relaxed);
         m_head_amp[i].store(h->amp[i], std::memory_order_relaxed);
-        // Publish identity, position and timing together, even across a voice-slot change.
-        const auto motion = (uint64_t(h->id[i] & 0xffffff) << 40)
-                            | (uint64_t(h->origin[i] >> 4) << 28)
-                            | (uint64_t(h->progress[i] >> 4) << 16) | h->milliseconds[i];
-        m_head_motion[i].store(motion, std::memory_order_relaxed);
+      }
+      if(std::unique_lock lock{m_visual_lock, std::try_to_lock}; lock)
+      {
+        for(int i = 0; i < n; ++i)
+          m_visual_frame.grains[i] = {h->id[i], h->path[i], h->firstFrame[i],
+                                      h->progress[i], h->seconds[i]};
+        m_visual_frame.count = n;
       }
       m_head_count.store(n, std::memory_order_relaxed);
       m_scanning.store(h->scanning, std::memory_order_relaxed);
@@ -123,6 +125,12 @@ Host::Host()
       m_current.store(c->index, std::memory_order_relaxed);
   };
   configure(48000);
+}
+
+Host::HeadMotionFrame Host::headMotions() const
+{
+  std::lock_guard lock{m_visual_lock};
+  return m_visual_frame;
 }
 
 Host::~Host()

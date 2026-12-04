@@ -360,10 +360,11 @@ void Granola::send_playheads(int frames, const GrainSource& cur)
     if(!g.m_active || g.m_source.data != cur.data || g.m_source.live != cur.live)
       continue;
     ph.pos[ph.count] = uint16_t(std::lround(g.position() * playheads::pos_scale));
-    ph.origin[ph.count] = uint16_t(std::lround(g.startPosition() * playheads::pos_scale));
+    ph.path[ph.count] = g.readPath();
+    ph.firstFrame[ph.count] = g.m_source.firstFrame;
     ph.id[ph.count] = g.visual_id;
-    ph.milliseconds[ph.count] = uint16_t(std::clamp(g.lifetimeSamples() * 1000. / samplerate, 1., 65535.));
-    ph.progress[ph.count] = uint16_t(std::lround(g.progress() * playheads::pos_scale));
+    ph.seconds[ph.count] = float(g.lifetimeSamples() / samplerate);
+    ph.progress[ph.count] = float(g.progress());
     ph.amp[ph.count]
         = uint8_t(std::lround(std::clamp(g.m_last_win, 0., 1.) * playheads::amp_scale));
     if(++ph.count == playheads::max_heads)

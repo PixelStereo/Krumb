@@ -97,19 +97,29 @@ double Grain::wrap(double idx) const noexcept
   return m_region_start + (r < 0. ? r + m_region_len : r);
 }
 
-double Grain::read_index(double phase) const noexcept
+double Grain::ReadPath::position(double phase) const noexcept
 {
-  const double idx = m_startpoint + (m_backwards ? 1. - phase : phase) * m_playlen;
-  return m_wrap ? wrap(idx) : idx;
+  double index = start + travel * phase;
+  if(loopLength > 0.)
+  {
+    const double offset = std::fmod(index - loopStart, loopLength);
+    index = loopStart + (offset < 0. ? offset + loopLength : offset);
+  }
+  return std::clamp(index / lastSample, 0., 1.);
+}
+
+Grain::ReadPath Grain::readPath() const noexcept
+{
+  if(m_last <= 0.)
+    return {};
+  return {m_startpoint + (m_backwards ? m_playlen : 0.),
+          m_backwards ? -m_playlen : m_playlen,
+          m_region_start, m_wrap ? m_region_len : 0., m_last};
 }
 
 double Grain::position() const noexcept
 {
-  if(m_last <= 0.)
-    return 0.;
-  const double phase
-      = m_phase_counter >= m_max_count ? 1. : double(m_phase_counter) * m_incr;
-  return std::clamp(read_index(phase) / m_last, 0., 1.);
+  return readPath().position(progress());
 }
 
 template <interpolation I, bool Wrap, bool Live>

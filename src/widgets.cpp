@@ -536,19 +536,29 @@ void WaveformView::sync()
 void WaveformView::updateGrains()
 {
   const double now = double(m_animation.nsecsElapsed()) * 1e-9;
-  for(int i = 0, count = m_host.headCount(); i < count; ++i)
+  const double step = std::clamp(now - m_last_animation_frame, 0., 0.035);
+  m_last_animation_frame = now;
+  const auto frame = m_host.headMotions();
+  for(int i = 0; i < frame.count; ++i)
   {
-    const auto head = m_host.headMotion(i);
+    const auto& head = frame.grains[i];
     const auto existing = std::find_if(m_grains.begin(), m_grains.end(), [&](const auto& grain) {
       return grain.id == head.id;
     });
     if(existing != m_grains.end())
-      existing->lastSeen = now;
-    else if(head.seconds > 0.)
     {
-      const double seconds = std::max(0.055, head.seconds);
-      m_grains.push_back({head.id, head.origin, now - head.progress * head.seconds, seconds, now});
+      existing->lastSeen = now;
+      if(head.progress != existing->audioProgress)
+      {
+        // Follow fresh audio positions without jumping when a device renders several blocks at once.
+        const double anchor = now - head.progress * head.seconds;
+        existing->birth += std::clamp(anchor - existing->birth, -0.4 * step, 0.4 * step);
+        existing->audioProgress = head.progress;
+      }
     }
+    else if(head.seconds > 0.)
+      m_grains.push_back({head.id, head.path, head.firstFrame, now - head.progress * head.seconds,
+                          head.seconds, now, head.progress});
   }
   std::erase_if(m_grains, [now](const auto& grain) {
     return now - grain.lastSeen > 0.045
@@ -850,7 +860,7 @@ void WaveformView::paintEvent(QPaintEvent*)
     p.drawPolygon(tab, 3);
   }
 
-  // Keep the launch position fixed and let each grain climb between audio updates.
+  // Follow the grain's read path horizontally and its lifetime vertically.
   const int heads = m_host.headCount();
   const double now = double(m_animation.nsecsElapsed()) * 1e-9;
   p.setRenderHint(QPainter::Antialiasing);
@@ -858,12 +868,39 @@ void WaveformView::paintEvent(QPaintEvent*)
   for(const auto& grain : m_grains)
   {
     const double progress = std::clamp((now - grain.birth) / grain.seconds, 0., 1.);
-    const double x = std::clamp(grain.origin * w, 3., std::max(3., w - 3.));
+    const double position = grain.path.position(progress);
+    double visiblePosition = position;
+    if(m_live)
+    {
+      if(m_live_frames < 2)
+        continue;
+      const double frame = double(grain.firstFrame) + position * grain.path.lastSample;
+      visiblePosition = (frame - double(m_live_end - m_live_frames)) / double(m_live_frames - 1);
+      if(visiblePosition < 0. || visiblePosition > 1.)
+        continue;
+    }
+    const double x = std::clamp(visiblePosition * w, 3., std::max(3., w - 3.));
     const double y = h - band - 8 - progress * std::max(0., h - 2 * band - 16);
     const double edge = std::clamp(std::min(progress, 1. - progress) * 8., 0., 1.);
     const double gone = std::clamp((0.12 - (now - grain.lastSeen)) / 0.075, 0., 1.);
+    double seam = 1.;
+    if(grain.path.loopLength > 0.)
+    {
+      const double offset = position * grain.path.lastSample - grain.path.loopStart;
+      const double length = grain.path.loopLength;
+      const double fadeDistance = std::min(length * 0.15,
+          std::abs(grain.path.travel) * 0.006 / grain.seconds);
+      if(fadeDistance > 0.)
+        seam = std::clamp(std::min(offset, length - offset) / fadeDistance, 0., 1.);
+    }
+    const double opacity = edge * gone * seam;
+    QColor line = pal.warn;
+    line.setAlphaF(0.23 * opacity);
+    p.setPen(QPen(line, 1));
+    p.drawLine(QPointF(x, band), QPointF(x, h - band));
+    p.setPen(Qt::NoPen);
     QColor dot = pal.warn;
-    dot.setAlphaF(0.9 * edge * gone);
+    dot.setAlphaF(0.9 * opacity);
     p.setBrush(dot);
     p.drawEllipse(QPointF(x, y), 3., 3.);
   }

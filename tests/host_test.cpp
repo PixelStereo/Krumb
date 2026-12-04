@@ -134,6 +134,41 @@ int main()
     CHECK(sources->live->pins.load() == 0, "disarmed live grains left pinned audio behind");
   }
 
+  // A ramp encodes its sample index as amplitude. The visual path must match
+  // the actual sample read, even when a backwards grain wraps across the region.
+  {
+    std::array<float, 1025> ramp;
+    for(std::size_t i = 0; i < ramp.size(); ++i)
+      ramp[i] = float(i) / 1024.f;
+    const float* channels[] = {ramp.data()};
+    for(bool wrap : {false, true})
+      for(double rate : {-1., 1.})
+      {
+        Granola::Grain grain;
+        Granola::Grain::Params params;
+        params.source = {channels, 1, double(ramp.size())};
+        params.start = 0.6875;
+        params.duration = 0.125;
+        params.region_start = 0.25;
+        params.region_end = 0.75;
+        params.rate = rate;
+        params.wrap = wrap;
+        grain.set(std::move(params));
+        double first = grain.position();
+        double change = 0.;
+        while(grain.m_active)
+        {
+          const double playhead = grain.readPath().position(grain.progress());
+          double sample{};
+          double* out[] = {&sample};
+          CHECK(grain.render(1, out, Granola::interpolation::linear) == 1, "grain failed to render");
+          CHECK(std::abs(sample - playhead) < 1e-6, "playhead diverged from the sample being read");
+          change = std::max(change, std::abs(playhead - first));
+        }
+        CHECK(change > 0.04, "playhead stayed at the launch position");
+      }
+  }
+
   // Libraries swapped while it plays, as often as the panel can: the audio
   // thread's room for them is made by setLibrary, whatever the number
   for(int i = 0; i < 300; i++)

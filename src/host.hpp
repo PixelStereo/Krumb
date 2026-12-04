@@ -79,13 +79,19 @@ public:
   int headCount() const noexcept { return m_head_count.load(std::memory_order_relaxed); }
   double headPos(int i) const noexcept { return m_head_pos[i].load(std::memory_order_relaxed) / 65535.; }
   double headAmp(int i) const noexcept { return m_head_amp[i].load(std::memory_order_relaxed) / 255.; }
-  struct HeadMotion { uint32_t id; double origin, progress, seconds; };
-  HeadMotion headMotion(int i) const noexcept
+  struct HeadMotion
   {
-    const auto motion = m_head_motion[i].load(std::memory_order_relaxed);
-    return {uint32_t(motion >> 40), double((motion >> 28) & 0xfff) / 4095.,
-            double((motion >> 16) & 0xfff) / 4095., double(motion & 0xffff) / 1000.};
-  }
+    uint32_t id{};
+    Granola::Grain::ReadPath path;
+    uint64_t firstFrame{};
+    double progress{}, seconds{};
+  };
+  struct HeadMotionFrame
+  {
+    std::array<HeadMotion, heads> grains{};
+    int count{};
+  };
+  HeadMotionFrame headMotions() const;
   bool scanning() const noexcept { return m_scanning.load(std::memory_order_relaxed); }
   double scanAt() const noexcept { return m_scan.load(std::memory_order_relaxed) / 65535.; }
   int currentFile() const noexcept { return m_current.load(std::memory_order_relaxed); } // in the folder, -1: the file
@@ -130,7 +136,8 @@ private:
 
   std::array<float, Count> m_applied;
   std::array<std::atomic<uint16_t>, heads> m_head_pos{}, m_head_amp{};
-  std::array<std::atomic<uint64_t>, heads> m_head_motion{};
+  mutable std::mutex m_visual_lock;
+  HeadMotionFrame m_visual_frame;
   std::atomic<int> m_head_count{0}, m_current{-1};
   std::atomic<bool> m_scanning{false};
   std::atomic<uint16_t> m_scan{0};

@@ -78,10 +78,12 @@ public:
 
   //! Where it reads, a part of the sound
   double position() const noexcept;
-  double startPosition() const noexcept
+  struct ReadPath
   {
-    return m_last > 0. ? std::clamp(read_index(0.) / m_last, 0., 1.) : 0.;
-  }
+    double start{}, travel{}, loopStart{}, loopLength{}, lastSample{1.};
+    double position(double phase) const noexcept;
+  };
+  ReadPath readPath() const noexcept;
   double progress() const noexcept
   {
     return std::clamp(double(m_phase_counter) * m_incr, 0., 1.);
@@ -125,7 +127,6 @@ private:
   int render_as(int n, double* const* out) noexcept;
   template <bool Live>
   int renderSource(int n, double* const* out, interpolation interp) noexcept;
-  double read_index(double phase) const noexcept;
   double wrap(double idx) const noexcept;
 
   // The buffer of each channel it reads
