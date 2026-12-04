@@ -49,6 +49,7 @@ public:
 protected:
   void dragEnterEvent(QDragEnterEvent*) override;
   void dropEvent(QDropEvent*) override;
+  void releaseComputerKeys();
   void keyPressEvent(QKeyEvent*) override;
   void keyReleaseEvent(QKeyEvent*) override;
   bool eventFilter(QObject*, QEvent*) override;
@@ -146,6 +147,8 @@ private:
   QScrollArea* m_map_scroll{};
   pxs::filterview::FilterEditor* m_filters{};
   quint64 m_map_selected{0};
+  std::array<bool, 128> m_computer_notes{};
+  bool m_computer_keyboard{true};
   bool m_help_shown{false};
 };
 }

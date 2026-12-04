@@ -53,6 +53,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace app
 {
@@ -171,6 +172,7 @@ MainWindow::~MainWindow()
 
 void MainWindow::closeEvent(QCloseEvent* e)
 {
+  releaseComputerKeys();
   setDrawerOpen(0, false);
   QSettings().setValue("midi/input", m_midi_name);
   e->accept();
@@ -610,6 +612,17 @@ void MainWindow::build()
     setDrawerOpen(1, !m_map_chip->isChecked());
   });
 
+  auto* keyboard = view->addAction(tr("Play notes with computer keyboard"));
+  keyboard->setCheckable(true);
+  m_computer_keyboard = QSettings().value("midi/computerKeyboard", true).toBool();
+  keyboard->setChecked(m_computer_keyboard);
+  connect(keyboard, &QAction::toggled, this, [this](bool enabled) {
+    if(!enabled)
+      releaseComputerKeys();
+    m_computer_keyboard = enabled;
+    QSettings().setValue("midi/computerKeyboard", enabled);
+  });
+
   new QShortcut(Qt::Key_Space, this, [this] {
     set(Continuous, value(Continuous) > 0.5 ? 0. : 1., From::Panel);
   });
@@ -803,6 +816,10 @@ void MainWindow::connectBela()
 
 void MainWindow::setBelaMode(bool active)
 {
+  if(!active)
+    releaseComputerKeys();
+  else
+    m_computer_notes.fill(false);
   statusBar()->clearMessage();
   if(active)
   {
@@ -1150,19 +1167,40 @@ void MainWindow::note(int n, int velocity)
   m_keys->setHeld(n, velocity > 0);
 }
 
+void MainWindow::releaseComputerKeys()
+{
+  for(int n = 0; n < int(m_computer_notes.size()); ++n)
+    if(std::exchange(m_computer_notes[n], false))
+      note(n, 0);
+}
+
 void MainWindow::keyPressEvent(QKeyEvent* e)
 {
-  if(const int n = noteOfKey(e->key()); n >= 0 && !e->isAutoRepeat() && !e->modifiers())
-    note(n, 100);
-  else
-    QMainWindow::keyPressEvent(e);
+  const int n = noteOfKey(e->key());
+  if(m_computer_keyboard && n >= 0 && !e->modifiers())
+  {
+    if(!e->isAutoRepeat() && !std::exchange(m_computer_notes[n], true))
+      note(n, 100);
+    e->accept();
+    return;
+  }
+  QMainWindow::keyPressEvent(e);
 }
+
 void MainWindow::keyReleaseEvent(QKeyEvent* e)
 {
-  if(const int n = noteOfKey(e->key()); n >= 0 && !e->isAutoRepeat())
-    note(n, 0);
-  else
-    QMainWindow::keyReleaseEvent(e);
+  const int n = noteOfKey(e->key());
+  if(n >= 0 && m_computer_notes[n])
+  {
+    if(!e->isAutoRepeat())
+    {
+      m_computer_notes[n] = false;
+      note(n, 0);
+    }
+    e->accept();
+    return;
+  }
+  QMainWindow::keyReleaseEvent(e);
 }
 
 // ------------------------------------------------------------- project
@@ -1507,6 +1545,8 @@ void MainWindow::showHelp(QWidget* under)
 
 bool MainWindow::eventFilter(QObject* obj, QEvent* e)
 {
+  if(obj == this && e->type() == QEvent::WindowDeactivate)
+    releaseComputerKeys();
   switch(e->type())
   {
     case QEvent::ToolTip: return true;
