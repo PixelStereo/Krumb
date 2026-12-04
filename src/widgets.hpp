@@ -101,17 +101,15 @@ private:
   int m_channels{};
 };
 
-//! A piano from C4 to C6 to play the grains with the mouse. It lights the notes
-//! that are held, from whichever way they come (this keyboard, the computer's
-//! keys, MIDI, OSC); the computer's keys are written on the white ones.
+//! The complete MIDI note range, playable with the mouse.
 class KeyboardStrip : public QWidget
 {
   Q_OBJECT
 public:
-  static constexpr int first = 60, last = 84;
-  explicit KeyboardStrip(QWidget* parent = nullptr) : QWidget(parent) { setFixedHeight(46); setMinimumWidth(260); }
+  static constexpr int first = 0, last = 127;
+  explicit KeyboardStrip(QWidget* parent = nullptr) : QWidget(parent) { setFixedHeight(54); setMinimumWidth(450); }
   void setHeld(int note, bool on);
-  QSize sizeHint() const override { return {560, 46}; }
+  QSize sizeHint() const override { return {850, 54}; }
 signals:
   void pressed(int note);
   void released(int note);

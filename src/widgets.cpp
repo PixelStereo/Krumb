@@ -395,30 +395,30 @@ void NumberBox::edit()
 // ------------------------------------------------------------- KeyboardStrip
 namespace
 {
-bool isBlack(int note)
+constexpr bool isBlack(int note)
 {
   const int n = note % 12;
   return n == 1 || n == 3 || n == 6 || n == 8 || n == 10;
 }
-int whiteIndex(int note) // how many white keys lie below it, from the first
+
+constexpr int whiteIndex(int note)
 {
-  int n = 0;
-  for(int i = KeyboardStrip::first; i < note; i++)
-    n += !isBlack(i);
-  return n;
+  constexpr std::array before{0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6};
+  return (note / 12) * 7 + before[note % 12];
 }
+
+constexpr int octaveLabelHeight = 13;
 }
 
 QRectF KeyboardStrip::keyRect(int note) const
 {
-  int whites = 0;
-  for(int i = first; i <= last; i++)
-    whites += !isBlack(i);
-  const double kw = double(width()) / whites;
+  const double kw = double(width()) / whiteIndex(last + 1);
+  const double keyHeight = height() - octaveLabelHeight;
+  const double x = whiteIndex(note) * kw;
   if(!isBlack(note))
-    return QRectF(whiteIndex(note) * kw, 0, kw, height());
+    return QRectF(x, 0, kw, keyHeight);
   const double bw = kw * 0.62;
-  return QRectF(whiteIndex(note) * kw - bw / 2, 0, bw, height() * 0.6);
+  return QRectF(x - bw / 2, 0, bw, keyHeight * 0.62);
 }
 
 int KeyboardStrip::noteAt(QPointF p) const
@@ -444,23 +444,28 @@ void KeyboardStrip::paintEvent(QPaintEvent*)
   p.setRenderHint(QPainter::Antialiasing);
   p.setOpacity(isEnabled() ? 1. : 0.4);
   const auto pal = pxs::current();
-  static const char* letters[] = {"A", "", "S", "", "D", "F", "", "G", "", "H", "", "J", "K"};
   for(int pass = 0; pass < 2; pass++)
     for(int n = first; n <= last; n++)
     {
       if(isBlack(n) != (pass == 1))
         continue;
-      const QRectF r = keyRect(n).adjusted(0.5, 0.5, -0.5, -0.5);
-      const bool held = m_held[n];
-      p.setPen(QPen(pal.dark, 1));
-      p.setBrush(held ? pal.out : (pass == 1 ? pal.shadow : pal.text.darker(108)));
-      p.drawRoundedRect(r, 3, 3);
-      if(pass == 0 && n - first < 13 && *letters[n - first])
-      {
-        p.setPen(held ? pal.dark : pal.muted.darker(120));
-        p.drawText(r.adjusted(0, 0, 0, -3), Qt::AlignHCenter | Qt::AlignBottom, letters[n - first]);
-      }
+      const QRectF r = keyRect(n).adjusted(0.35, 0.35, -0.35, -0.35);
+      p.setPen(QPen(pal.dark, 0.7));
+      p.setBrush(m_held[n] ? pal.out : (pass == 1 ? pal.shadow : pal.text.darker(108)));
+      p.drawRoundedRect(r, 1.5, 1.5);
     }
+
+  auto labels = font();
+  labels.setPixelSize(10);
+  p.setFont(labels);
+  p.setPen(pal.muted);
+  for(int note = first; note <= last; note += 12)
+  {
+    const auto key = keyRect(note);
+    const auto label = QStringLiteral("C%1").arg(note / 12 - 1);
+    p.drawText(QRectF(key.left(), key.bottom(), 30, octaveLabelHeight),
+               Qt::AlignLeft | Qt::AlignVCenter, label);
+  }
 }
 
 void KeyboardStrip::press(int note)

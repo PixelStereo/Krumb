@@ -696,7 +696,7 @@ void MainWindow::build()
   connect(trig, &QPushButton::pressed, this, &MainWindow::trigger);
   m_trigger = trig;
   m_keys = new KeyboardStrip;
-  m_keys->setToolTip(tr("Click, or use the computer's keys: A W S E D F T G Y H U J K"));
+  m_keys->setToolTip(tr("MIDI notes 0–127. The computer keys A W S E D F T G Y H U J K start at C4."));
   m_keys->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   connect(m_keys, &KeyboardStrip::pressed, this, [this](int n) { note(n, 100); });
   connect(m_keys, &KeyboardStrip::released, this, [this](int n) { note(n, 0); });
@@ -709,9 +709,12 @@ void MainWindow::build()
   level->addWidget(m_voices);
   level->addWidget(m_meter);
   bar->addWidget(trig);
-  bar->addWidget(m_keys, 3);
+  bar->addWidget(m_keys, 1);
   bar->addWidget(separator());
-  bar->addLayout(level, 2);
+  auto* outputMeters = new QWidget;
+  outputMeters->setLayout(level);
+  outputMeters->setFixedWidth(180);
+  bar->addWidget(outputMeters);
   root->addWidget(foot);
 
   m_drawer = new QWidget(central);
