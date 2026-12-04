@@ -605,6 +605,34 @@ void MainWindow::build()
         set(WinY, y, From::Panel);
       });
       col->addWidget(m_window, 1);
+
+      auto* windowValues = new QHBoxLayout;
+      windowValues->setSpacing(6);
+      for(const P id : {WinX, WinY})
+      {
+        const auto& d = defs[id];
+        auto* field = new QDoubleSpinBox;
+        field->setObjectName(QStringLiteral("windowValue"));
+        field->setAccessibleName(tr(d.label));
+        field->setDecimals(d.decimals);
+        field->setRange(d.min, d.max);
+        field->setSingleStep(0.01);
+        field->setValue(d.def);
+        field->setKeyboardTracking(false);
+        field->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        field->setAlignment(Qt::AlignCenter);
+        field->setFixedHeight(field_h);
+        field->setMinimumWidth(60);
+        field->setToolTip(tr(d.help));
+        connect(field, &QDoubleSpinBox::valueChanged, this, [this, id](double v) { set(id, v, From::Panel); });
+        m_refresh[id] = [field](double v) {
+          const QSignalBlocker blocker(field);
+          field->setValue(v);
+        };
+        m_widget[id] = field;
+        windowValues->addWidget(captioned(field, tr(d.label), id), 1);
+      }
+      col->addLayout(windowValues);
     }
     else
       col->addStretch(1);
@@ -865,7 +893,9 @@ void MainWindow::set(P id, double value, From from)
   }
   else
     m_host.set(id, value);
-  if(!m_remote.active() && (from != From::Panel || id == Position || id == SampleStart || id == SampleEnd || id == Duration))
+  if(!m_remote.active()
+     && (from != From::Panel || id == Position || id == SampleStart || id == SampleEnd || id == Duration
+         || id == WinX || id == WinY))
     if(m_refresh[id])
       m_refresh[id](value);
   if(from != From::Osc)

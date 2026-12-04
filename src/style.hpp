@@ -68,7 +68,11 @@ QListWidget { background:@dark; color:@text; border:1px solid @light; border-rad
 QListWidget::item { padding:3px 4px; }
 QListWidget::item:selected { background:@midlight; color:@text; }
 QWidget#drawer { background:@window; border:1px solid @light; }
-QDoubleSpinBox#spreadValue:enabled { color:@fill; }
+QDoubleSpinBox#spreadValue { font-size:10px; }
+QDoubleSpinBox#spreadValue:enabled { color:@muted; }
+QDoubleSpinBox#windowValue { background:@dark; color:@text; border:1px solid @light; border-radius:6px; padding:0 6px; }
+QDoubleSpinBox#windowValue:hover, QDoubleSpinBox#windowValue:focus { border-color:@focus; }
+QDoubleSpinBox#windowValue:disabled { color:@placeholder; }
 QLineEdit#numedit { background:@dark; color:@text; border:none; border-radius:6px; font-weight:600; }
 )");
 }
