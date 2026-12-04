@@ -4,8 +4,9 @@
 
 #include <pxs/core/tree/parameter.h>
 #include <pxs/core/tree/preset.h>
-#include <pxs/FoldBox.h>
 #include <pxs/RangeKnob.h>
+#include <pxs/Theme.h>
+#include <SliderField.h>
 #include <pxs/FilterEditor.h>
 
 #include <QAction>
@@ -17,7 +18,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
-#include <QDockWidget>
+#include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -38,7 +39,7 @@
 #include <QShortcut>
 #include <QSpinBox>
 #include <QStatusBar>
-#include <QStyle>
+#include <QTabWidget>
 #include <QListWidget>
 #include <QScrollArea>
 #include <QMutex>
@@ -58,25 +59,12 @@ namespace
 QStringList split(const char* s) { return s ? QString(s).split(',') : QStringList{}; }
 QString path(const Def& d) { return QStringLiteral("/krumb/") + d.address; }
 
-// The computer keyboard as a piano: a row of keys from C4
-// The Deviation of a control is the spread ring of its dial, not a dial of its own
-P deviationOf(P id)
-{
-  switch(id)
-  {
-    case Density: return DensityDev;
-    case Position: return PositionDev;
-    case Duration: return DurationDev;
-    case Rate: return RateDev;
-    case Gain: return GainDev;
-    default: return Count;
-  }
-}
 bool isDeviation(P id)
 {
-  return id == DensityDev || id == PositionDev || id == DurationDev || id == RateDev || id == GainDev;
+  return std::any_of(std::begin(defs), std::end(defs), [id](const Def& d) { return deviationOf(d.id) == id; });
 }
 
+// The computer keyboard as a piano, starting at C4.
 int noteOfKey(int key)
 {
   static const QList<int> keys = {Qt::Key_A, Qt::Key_W, Qt::Key_S, Qt::Key_E, Qt::Key_D, Qt::Key_F,
@@ -132,7 +120,7 @@ MainWindow::MainWindow()
 
   connect(&m_timer, &QTimer::timeout, this, [this] {
     m_map->tick(std::min(0.1, double(m_tick.restart()) / 1000.));
-    if(m_filters && m_map_selected && !m_midi_dock->isHidden())
+    if(m_map_selected && m_map_chip->isChecked())
     {
       InteractionTelemetry t;
       if(m_map->telemetry(m_map_selected, &t))
@@ -152,12 +140,14 @@ MainWindow::MainWindow()
 MainWindow::~MainWindow()
 {
   qApp->removeEventFilter(this);
+  m_map->setWanted(false);
   m_osc->stop();
   m_audio->stop();
 }
 
 void MainWindow::closeEvent(QCloseEvent* e)
 {
+  m_drawer->hide();
   QSettings().setValue("midi/input", m_midi_name);
   e->accept();
 }
@@ -169,7 +159,71 @@ namespace
 constexpr int cell_w = 80;
 constexpr int field_h = 26;
 constexpr int dial_px = 44;
-constexpr int dock_w = 340;
+constexpr int drawer_w = 356;
+
+class ControlDial final : public pxs::RangeKnob
+{
+public:
+  ControlDial(const app::Def& d, bool withSpread)
+      : pxs::RangeKnob(d.label), m_skew(d.skew)
+  {
+    setRange(d.min, d.max);
+    setSkew(d.skew);
+    setDecimals(d.decimals);
+    setSuffix(QString::fromUtf8(unitOf(d.id)));
+    setDefault(d.def);
+    setValue(d.def);
+    setDialSize(dial_px);
+    setSpreadEnabled(withSpread);
+
+    // Keep the number fields centred on the dial, including while editing.
+    const auto fields = findChildren<SliderField*>(Qt::FindDirectChildrenOnly);
+    for(auto* field : fields)
+    {
+      field->setCompact(true);
+      field->findChild<QDoubleSpinBox*>()->setAlignment(Qt::AlignCenter);
+    }
+    if(withSpread)
+    {
+      m_spreadField = fields.last();
+      m_spreadField->setFixedWidth(88);
+      auto* spin = m_spreadField->findChild<QDoubleSpinBox*>();
+      spin->setPrefix(tr("Spread "));
+      spin->setObjectName("spreadValue");
+      spin->setAccessibleName(tr("Spread"));
+    }
+  }
+
+  bool isSpreadField(const QWidget* widget) const
+  {
+    return m_spreadField && (widget == m_spreadField || m_spreadField->isAncestorOf(widget));
+  }
+
+  QSize sizeHint() const override { return layout()->sizeHint(); }
+
+protected:
+  void paintEvent(QPaintEvent* event) override
+  {
+    pxs::RangeKnob::paintEvent(event);
+    if(!hasSpread() || spread() <= 0.)
+      return;
+
+    const double n = std::pow((value() - minimum()) / (maximum() - minimum()), 1. / m_skew);
+    const double lo = std::max(0., n - spread());
+    const double hi = std::min(1., n + spread());
+    const auto* caption = findChild<QLabel*>("caption");
+    const QRectF ring((width() - dial_px) / 2. + 2, caption->geometry().bottom() + 5, dial_px - 4, dial_px - 4);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setOpacity(isEnabled() ? 1. : 0.35);
+    p.setPen(QPen(pxs::current().fill, 2.8, Qt::SolidLine, Qt::RoundCap));
+    p.drawArc(ring, qRound((225 - 270 * lo) * 16), qRound(-270 * (hi - lo) * 16));
+  }
+
+private:
+  double m_skew;
+  SliderField* m_spreadField{};
+};
 
 QFrame* frame(const char* name)
 {
@@ -202,8 +256,8 @@ void MainWindow::build()
 
   auto* central = new QWidget;
   auto* root = new QVBoxLayout(central);
-  root->setContentsMargins(10, 8, 10, 8);
-  root->setSpacing(8);
+  root->setContentsMargins(6, 6, 6, 6);
+  root->setSpacing(5);
   setCentralWidget(central);
 
   m_wave = new WaveformView(m_host);
@@ -248,14 +302,7 @@ void MainWindow::build()
     return k;
   };
   const auto addRange = [&](const Def& d, const Def* dev) {
-    auto* k = new pxs::RangeKnob(d.label);
-    k->setRange(d.min, d.max);
-    k->setSkew(d.skew);
-    k->setDecimals(d.decimals);
-    k->setSuffix(QString::fromUtf8(unitOf(d.id)));
-    k->setDefault(d.def);
-    k->setValue(d.def);
-    k->setDialSize(dial_px);
+    auto* k = new ControlDial(d, dev != nullptr);
     if(auto* cap = k->findChild<QLabel*>())
     {
       cap->setCursor(Qt::PointingHandCursor);
@@ -267,32 +314,21 @@ void MainWindow::build()
     m_widget[id] = k;
     if(dev)
     {
-      k->setSpreadEnabled(true);
       k->setSpread(dev->def);
       k->setToolTip(QStringLiteral("%1\n%2 (Alt + drag the dial)").arg(d.help, dev->help));
       const P did = dev->id;
       connect(k, &pxs::RangeKnob::spreadEdited, this, [this, did](double v) { set(did, v, From::Panel); });
       m_refresh[did] = [k](double v) { k->setSpread(v); };
-      m_widget[did] = k;
     }
     else
       k->setToolTip(d.help);
     return k;
   };
-  // What every cell of a card is as high as: a dial with its number and its spread
-  int cell_h = 0;
-  {
-    pxs::RangeKnob ref(QStringLiteral("Density"));
-    ref.setDialSize(dial_px);
-    ref.setSpreadEnabled(true);
-    cell_h = ref.sizeHint().height();
-  }
-
   // ---- The row over the waveform: the mark, the presets, MIDI, where the sound comes from
   auto* top = frame("topbar");
   auto* srow = new QHBoxLayout(top);
-  srow->setContentsMargins(10, 6, 10, 6);
-  srow->setSpacing(10);
+  srow->setContentsMargins(7, 4, 7, 4);
+  srow->setSpacing(6);
   auto* mark = new QLabel;
   {
     const qreal dpr = devicePixelRatioF();
@@ -312,13 +348,14 @@ void MainWindow::build()
   m_preset_button->setPopupMode(QToolButton::InstantPopup);
   m_preset_button->setFixedHeight(field_h);
   m_preset_button->setFont(QApplication::font());
-  m_preset_button->setMinimumWidth(110);
+  m_preset_button->setFixedWidth(112);
   m_preset_button->setToolTip(tr("Recall a preset, update the one that is current, or keep the sound as a new one"));
   m_preset_menu = new QMenu(m_preset_button);
   m_preset_button->setMenu(m_preset_menu);
   connect(m_preset_menu, &QMenu::aboutToShow, this, &MainWindow::fillPresetMenu);
   connect(m_presets, &pxs::presetview::PresetView::presetRecalled, this, [this](int, const QString& name) {
-    m_preset_button->setText(name);
+    const int room = m_preset_button->width() - 18;
+    m_preset_button->setText(m_preset_button->fontMetrics().elidedText(name, Qt::ElideRight, room));
   });
   srow->addWidget(m_preset_button);
 
@@ -395,25 +432,25 @@ void MainWindow::build()
   };
 
   auto* cards = new QGridLayout;
-  cards->setSpacing(8);
+  cards->setSpacing(5);
   root->addLayout(cards);
   const char* order[] = {"Play", "Grain", "Pitch", "Output", "Window"};
   for(const char* name : order)
   {
-    auto* box = new pxs::FoldBox(QString(name).toUpper()); // a click on its title folds it away
+    auto* box = new QGroupBox(QString(name).toUpper());
     box->setObjectName("section");
     if(QString(name) == "Window")
       box->setMinimumWidth(170);
     auto* col = new QVBoxLayout(box);
-    col->setContentsMargins(8, 10, 8, 8);
-    col->setSpacing(5);
+    col->setContentsMargins(5, 4, 5, 5);
+    col->setSpacing(3);
     auto* grid = new QGridLayout;
     grid->setHorizontalSpacing(2);
-    grid->setVerticalSpacing(4);
+    grid->setVerticalSpacing(3);
     col->addLayout(grid);
     auto* footer = new QGridLayout; // the choices, then the switches
-    footer->setVerticalSpacing(4);
-    footer->setHorizontalSpacing(6);
+    footer->setVerticalSpacing(3);
+    footer->setHorizontalSpacing(4);
     col->addLayout(footer);
     int n = 0, frow = 0, tcol = 0;
     for(const Def& d : defs)
@@ -430,13 +467,8 @@ void MainWindow::build()
           const P dev = deviationOf(d.id);
           w = addRange(d, dev != Count ? &defs[dev] : nullptr);
         }
-        auto* cellw = new QWidget;
-        auto* cl = new QVBoxLayout(cellw);
-        cl->setContentsMargins(0, 0, 0, 0);
-        cl->addWidget(w, 0, Qt::AlignHCenter | Qt::AlignTop);
-        cl->addStretch();
-        cellw->setMinimumSize(cell_w, cell_h);
-        grid->addWidget(cellw, n / 3, n % 3, Qt::AlignTop);
+        w->setMinimumWidth(cell_w);
+        grid->addWidget(w, n / 3, n % 3, Qt::AlignHCenter | Qt::AlignTop);
         n++;
       }
       else if(d.kind == Kind::Bool)
@@ -490,8 +522,8 @@ void MainWindow::build()
   // ---- The foot: trigger, a keyboard to play with, voices and level
   auto* foot = frame("footer");
   auto* bar = new QHBoxLayout(foot);
-  bar->setContentsMargins(10, 7, 12, 7);
-  bar->setSpacing(10);
+  bar->setContentsMargins(7, 4, 7, 4);
+  bar->setSpacing(7);
   auto* trig = new QPushButton(tr("TRIGGER"));
   trig->setObjectName("trigger");
   trig->setFixedSize(92, 46);
@@ -517,26 +549,30 @@ void MainWindow::build()
   bar->addLayout(level, 2);
   root->addWidget(foot);
 
-  // ---- The docks: the library of presets and the mapping. They are added to the window, never taken from it
-  const auto makeDock = [&](const QString& title, const char* name, QWidget* w) {
-    auto* dock = new QDockWidget(title);
-    dock->setWidget(w);
-    dock->setObjectName(name);
-    dock->setFeatures(QDockWidget::DockWidgetClosable);
-    addDockWidget(Qt::RightDockWidgetArea, dock);
-    dock->hide();
-    connect(dock, &QDockWidget::visibilityChanged, this, [this](bool) { syncDocks(); });
-    m_docks << dock;
-    return dock;
-  };
-  m_presets_dock = makeDock(tr("Presets"), "presets", m_presets);
-  buildMidiPanel();
-  tabifyDockWidget(m_presets_dock, m_midi_dock);
-  connect(m_library_chip, &QPushButton::clicked, this, [this](bool on) { setDockOpen(m_presets_dock, on); });
-  connect(m_map_chip, &QPushButton::clicked, this, [this](bool on) { setDockOpen(m_midi_dock, on); });
+  // The drawer has its own geometry and follows the main window.
+  m_drawer = new QWidget(this, Qt::Tool | Qt::FramelessWindowHint);
+  m_drawer->setObjectName("drawer");
+  auto* drawerLayout = new QVBoxLayout(m_drawer);
+  drawerLayout->setContentsMargins(4, 4, 4, 4);
+  m_drawer_tabs = new QTabWidget;
+  drawerLayout->addWidget(m_drawer_tabs);
+  m_drawer_tabs->addTab(m_presets, tr("Presets"));
+  m_drawer_tabs->addTab(buildMidiPanel(), tr("MIDI mapping"));
+  auto* close = new QToolButton;
+  close->setText(QStringLiteral("×"));
+  close->setAccessibleName(tr("Close drawer"));
+  m_drawer_tabs->setCornerWidget(close);
+  connect(close, &QToolButton::clicked, m_drawer, &QWidget::close);
+  connect(m_drawer_tabs, &QTabWidget::currentChanged, this, &MainWindow::syncDrawerButtons);
+  connect(m_library_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(0, on); });
+  connect(m_map_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(1, on); });
   auto* view = menuBar()->addMenu(tr("View"));
-  view->addAction(tr("Library of presets"), QKeySequence(Qt::CTRL | Qt::Key_P), this, [this] { setDockOpen(m_presets_dock, m_presets_dock->isHidden()); });
-  view->addAction(tr("MIDI mapping"), QKeySequence(Qt::CTRL | Qt::Key_M), this, [this] { setDockOpen(m_midi_dock, m_midi_dock->isHidden()); });
+  view->addAction(tr("Library of presets"), QKeySequence(Qt::CTRL | Qt::Key_P), this, [this] {
+    setDrawerOpen(0, !m_library_chip->isChecked());
+  });
+  view->addAction(tr("MIDI mapping"), QKeySequence(Qt::CTRL | Qt::Key_M), this, [this] {
+    setDrawerOpen(1, !m_map_chip->isChecked());
+  });
 
   new QShortcut(Qt::Key_Space, this, [this] {
     set(Continuous, m_host.get(Continuous) > 0.5 ? 0. : 1., From::Panel);
@@ -574,63 +610,46 @@ void MainWindow::fillPresetMenu()
   });
 }
 
-// ------------------------------------------------------------------- docks
-// A dock adds to the window and leaves it when it goes: the window grows by what the dock takes, and shrinks back by it, so
-// that the controls keep the room they had. Tabs of the same area do not count: only the area opening and closing does.
-bool MainWindow::anyDockOpen() const
-{
-  return std::any_of(m_docks.begin(), m_docks.end(), [](QDockWidget* d) { return !d->isHidden(); });
-}
-
-void MainWindow::setDockOpen(QDockWidget* dock, bool on)
+void MainWindow::setDrawerOpen(int tab, bool on)
 {
   if(on)
   {
-    if(!anyDockOpen())
-      m_central_before = centralWidget()->width();
-    dock->show();
-    dock->raise();
+    m_drawer_tabs->setCurrentIndex(tab);
+    positionDrawer();
+    m_drawer->show();
+    m_drawer->raise();
   }
   else
-    dock->hide();
-  syncDocks();
+    m_drawer->close();
 }
 
-void MainWindow::syncDocks()
+void MainWindow::syncDrawerButtons()
 {
-  m_library_chip->setChecked(!m_presets_dock->isHidden());
-  m_map_chip->setChecked(!m_midi_dock->isHidden());
-  const bool open = anyDockOpen();
-  if(open == m_docks_open)
-    return;
-  m_docks_open = open;
-  if(isMaximized() || isFullScreen())
-    return;
-  if(open)
-  {
-    if(m_central_before <= 0)
-      m_central_before = centralWidget()->width();
-    resizeDocks({m_presets_dock}, {dock_w}, Qt::Horizontal);
-    // Once the layout has given the dock its room, the window takes what the centre lost
-    QTimer::singleShot(60, this, [this] {
-      const int lost = m_central_before - centralWidget()->width();
-      if(lost <= 0 || !m_docks_open)
-        return;
-      m_dock_delta = lost;
-      const QRect avail = screen()->availableGeometry();
-      const int over = frameGeometry().right() + lost - avail.right();
-      if(over > 0)
-        move(std::max(avail.left(), x() - over), y());
-      resize(width() + lost, height());
-    });
-  }
-  else
-  {
-    const int back = std::exchange(m_dock_delta, 0);
-    m_central_before = 0;
-    if(back > 0)
-      QTimer::singleShot(0, this, [this, back] { resize(std::max(minimumSizeHint().width(), width() - back), height()); });
-  }
+  const int tab = m_drawer->isVisible() ? m_drawer_tabs->currentIndex() : -1;
+  m_library_chip->setChecked(tab == 0);
+  m_map_chip->setChecked(tab == 1);
+}
+
+void MainWindow::positionDrawer()
+{
+  const QRect frame = frameGeometry();
+  const QRect available = screen()->availableGeometry();
+  m_drawer->setFixedSize(drawer_w, std::min(frame.height(), available.height()));
+
+  const int right = frame.right() + 1;
+  const int left = frame.left() - drawer_w;
+  const bool fitsRight = right + drawer_w - 1 <= available.right();
+  const bool hasMoreRoomOnRight = available.right() - frame.right() >= frame.left() - available.left();
+  const int x = fitsRight || (left < available.left() && hasMoreRoomOnRight) ? right : left;
+  m_drawer->move(std::clamp(x, available.left(), std::max(available.left(), available.right() - drawer_w + 1)),
+                 std::clamp(frame.top(), available.top(), available.bottom() - m_drawer->height() + 1));
+}
+
+void MainWindow::moveEvent(QMoveEvent* e)
+{
+  QMainWindow::moveEvent(e);
+  if(m_drawer && m_drawer->isVisible())
+    positionDrawer();
 }
 
 void MainWindow::declare()
@@ -786,7 +805,13 @@ void MainWindow::startAudio()
 void MainWindow::openMidi()
 {
   if(!pxs::midi::available())
+  {
+    const QString message = tr("MIDI is unavailable in this build.");
+    m_learn->setEnabled(false);
+    m_learn->setToolTip(message);
+    m_map_hint->setText(message);
     return;
+  }
   m_map->setThru([this](const InteractionEvent& e) { onMidiEvent(e); });
   m_map->setWanted(true);
 }
@@ -1170,14 +1195,14 @@ void MainWindow::readProject(const QString& dir)
 
 // ------------------------------------------------------------ MIDI mapping
 // The panel of the mappings: the controllers that drive controls, and the filters each one goes through (pxs's own editor)
-void MainWindow::buildMidiPanel()
+QWidget* MainWindow::buildMidiPanel()
 {
   auto* page = new QWidget;
   auto* v = new QVBoxLayout(page);
   v->setContentsMargins(8, 8, 8, 8);
   v->setSpacing(6);
   v->setAlignment(Qt::AlignTop);
-  m_map_hint = new QLabel(tr("MIDI learn, a click on a control, then move a controller. Alt + click on a dial learns its spread."));
+  m_map_hint = new QLabel(tr("Click MIDI learn, then a control or its Spread value. Move a MIDI controller to map it."));
   m_map_hint->setObjectName("caption");
   m_map_hint->setWordWrap(true);
   v->addWidget(m_map_hint);
@@ -1192,18 +1217,13 @@ void MainWindow::buildMidiPanel()
   m_map_scroll = new QScrollArea;
   m_map_scroll->setWidgetResizable(true);
   m_map_scroll->setFrameShape(QFrame::NoFrame);
-  m_map_scroll->setAlignment(Qt::AlignTop);
-  m_map_scroll->setWidget(m_filters);
+  auto* filterPanel = new QWidget;
+  auto* filterLayout = new QVBoxLayout(filterPanel);
+  filterLayout->setContentsMargins(0, 0, 0, 0);
+  filterLayout->addWidget(m_filters);
+  filterLayout->addStretch();
+  m_map_scroll->setWidget(filterPanel);
   v->addWidget(m_map_scroll, 1);
-  m_midi_dock = new QDockWidget(tr("MIDI mapping"));
-  m_midi_dock->setWidget(page);
-  m_midi_dock->setObjectName("midi");
-  m_midi_dock->setFeatures(QDockWidget::DockWidgetClosable);
-  addDockWidget(Qt::RightDockWidgetArea, m_midi_dock);
-  m_midi_dock->hide();
-  connect(m_midi_dock, &QDockWidget::visibilityChanged, this, [this](bool) { syncDocks(); });
-  m_docks << m_midi_dock;
-
   connect(m_map.get(), &MidiMap::changed, this, &MainWindow::refreshMidiList);
   connect(m_map.get(), &MidiMap::learnedAs, this, [this](quint64 id) {
     m_map_selected = id;
@@ -1226,11 +1246,17 @@ void MainWindow::buildMidiPanel()
       });
   connect(m_learn, &QPushButton::toggled, this, [this](bool on) {
     if(on)
-      statusBar()->showMessage(tr("MIDI learn: click the control to drive (Esc cancels)"));
-    else if(m_map->armed())
+    {
+      m_help_shown = false;
+      statusBar()->showMessage(m_map->hasInputs()
+          ? tr("MIDI learn: click the control to drive (Esc cancels)")
+          : tr("MIDI learn: connect a MIDI controller and click the control to drive."));
+    }
+    else
       endLearn();
   });
   refreshMidiList();
+  return page;
 }
 
 void MainWindow::refreshMidiList()
@@ -1290,7 +1316,9 @@ void MainWindow::showMidiSelection()
 void MainWindow::armLearn(const QString& path)
 {
   m_map->arm(path);
-  statusBar()->showMessage(tr("Move a controller for %1…").arg(MidiMap::labelOf(path)));
+  const QString target = MidiMap::labelOf(path);
+  statusBar()->showMessage(m_map->hasInputs() ? tr("Move a controller for %1…").arg(target)
+                                              : tr("Waiting for a MIDI input for %1…").arg(target));
 }
 
 void MainWindow::endLearn()
@@ -1298,6 +1326,7 @@ void MainWindow::endLearn()
   m_map->disarm();
   QSignalBlocker b(m_learn);
   m_learn->setChecked(false);
+  statusBar()->clearMessage();
 }
 
 // ------------------------------------------------------- help and clicks
@@ -1325,23 +1354,33 @@ void MainWindow::showHelp(QWidget* under)
 
 bool MainWindow::eventFilter(QObject* obj, QEvent* e)
 {
+  if(obj == m_drawer && (e->type() == QEvent::Show || e->type() == QEvent::Hide))
+    syncDrawerButtons();
   switch(e->type())
   {
     case QEvent::ToolTip: return true;
     case QEvent::Enter:
-      if(auto* w = qobject_cast<QWidget*>(obj); w && w->window() == this && !m_map->armed())
+      if(auto* w = qobject_cast<QWidget*>(obj); w && w->window() == this && !m_learn->isChecked())
         showHelp(w);
       break;
     case QEvent::Leave:
-      if(auto* w = qobject_cast<QWidget*>(obj); w && w->window() == this)
+      if(auto* w = qobject_cast<QWidget*>(obj); w && w->window() == this && !m_learn->isChecked())
         showHelp(QApplication::widgetAt(QCursor::pos()));
       break;
     case QEvent::KeyPress:
-      if(m_learn->isChecked() && static_cast<QKeyEvent*>(e)->key() == Qt::Key_Escape)
+      if(static_cast<QKeyEvent*>(e)->key() == Qt::Key_Escape)
       {
-        endLearn();
-        statusBar()->showMessage(tr("MIDI learn cancelled"), 3000);
-        return true;
+        if(m_learn->isChecked())
+        {
+          endLearn();
+          statusBar()->showMessage(tr("MIDI learn cancelled"), 3000);
+          return true;
+        }
+        if(auto* w = qobject_cast<QWidget*>(obj); w && w->window() == m_drawer)
+        {
+          m_drawer->close();
+          return true;
+        }
       }
       break;
     case QEvent::MouseButtonPress:
@@ -1386,7 +1425,8 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* e)
             if(m_widget[id] == c)
             {
               P target = P(id);
-              if(me->modifiers() & Qt::AltModifier)
+              const auto* dial = dynamic_cast<const ControlDial*>(c);
+              if((me->modifiers() & Qt::AltModifier) || (dial && dial->isSpreadField(w)))
                 if(const P dev = deviationOf(target); dev != Count)
                   target = dev;
               path = MidiMap::pathOf(target);
@@ -1404,8 +1444,27 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* e)
   return QMainWindow::eventFilter(obj, e);
 }
 
+QPixmap MainWindow::capture()
+{
+  const QPixmap main = grab();
+  if(!m_drawer->isVisible())
+    return main;
+
+  const QRect panel(mapFromGlobal(m_drawer->mapToGlobal(QPoint{})), m_drawer->size());
+  const QRect bounds = rect().united(panel);
+  const qreal scale = main.devicePixelRatio();
+  QPixmap result(bounds.size() * scale);
+  result.setDevicePixelRatio(scale);
+  result.fill(Qt::transparent);
+  QPainter painter(&result);
+  painter.drawPixmap(-bounds.topLeft(), main);
+  painter.drawPixmap(panel.topLeft() - bounds.topLeft(), m_drawer->grab());
+  painter.end();
+  return result;
+}
+
 void MainWindow::openDock(const QString& which)
 {
-  setDockOpen(which == "midi" ? m_midi_dock : m_presets_dock, true);
+  setDrawerOpen(which == "midi" ? 1 : 0, true);
 }
 }

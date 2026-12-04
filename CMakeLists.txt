@@ -10,7 +10,8 @@ set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Widgets Network Multimedia)
 
-# pxs-qt, pinned as a submodule on its release tag; it brings pxs-core.
+# Build the native MIDI backend bundled with pxs-core.
+set(PXS_CORE_BUILD_RTMIDI ON)
 add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
 
 # The icon: the .icns in the bundle's Resources, the .ico in the Windows executable
@@ -36,8 +37,7 @@ set_target_properties(Krumb PROPERTIES OUTPUT_NAME "${KRUMB_APP_NAME}"
 target_compile_definitions(Krumb PRIVATE KRUMB_VERSION="${KRUMB_VERSION}" KRUMB_NAME="${KRUMB_APP_NAME}")
 target_link_libraries(Krumb PRIVATE
   Qt6::Widgets Qt6::Multimedia
-  pxs::tree pxs::oscquery pxs::theme pxs::widgets pxs::presetview pxs::midi
-  pxs::interaction pxs::filterview)
+  pxs::oscquery pxs::presetview pxs::midi pxs::filterview)
 
 # What the loader makes of a file: ninja loader_test && ./loader_test file.wav [rate]
 add_executable(loader_test EXCLUDE_FROM_ALL tests/loader_test.cpp src/audio.cpp src/host.cpp
@@ -59,5 +59,5 @@ target_link_libraries(make_icons PRIVATE Qt6::Gui)
 # MIDI mapping without a controller: ctest
 add_executable(midimap_test tests/midimap_test.cpp src/midimap.cpp)
 target_include_directories(midimap_test PRIVATE src)
-target_link_libraries(midimap_test PRIVATE Qt6::Core pxs::interaction pxs::midi)
+target_link_libraries(midimap_test PRIVATE Qt6::Core pxs::midi)
 add_test(NAME midimap COMMAND midimap_test)

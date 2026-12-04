@@ -32,7 +32,7 @@ QMenu::item:selected { background:@midlight; }
 QMenu::separator { height:1px; background:@light; margin:3px 6px; }
 QStatusBar { background:@dark; color:@muted; border-top:1px solid @light; }
 QStatusBar::item { border:none; }
-QStatusBar QLabel { padding:1px 10px; }
+QStatusBar QLabel { padding:1px 6px; }
 QLabel#caption { color:@muted; font-size:10px; }
 QLabel#stat { color:@muted; font-size:10px; letter-spacing:1px; }
 
@@ -61,14 +61,14 @@ QComboBox:disabled { color:@placeholder; }
 QComboBox QAbstractItemView { background:@base; color:@text; border:1px solid @light; selection-background-color:@midlight; outline:none; }
 QComboBox::drop-down { border:none; width:18px; }
 
-QGroupBox#section { background:@base; border:1px solid @light; border-radius:10px; margin-top:10px; padding-top:6px; }
-QGroupBox#section::title { color:@text; subcontrol-origin:margin; left:12px; padding:0 5px; font-weight:700; letter-spacing:2px; }
+QGroupBox#section { background:@base; border:1px solid @light; border-radius:10px; margin-top:9px; padding-top:4px; }
+QGroupBox#section::title { color:@text; subcontrol-origin:margin; left:7px; padding:0 4px; font-weight:700; letter-spacing:2px; }
 
 QListWidget { background:@dark; color:@text; border:1px solid @light; border-radius:6px; outline:none; }
 QListWidget::item { padding:3px 4px; }
 QListWidget::item:selected { background:@midlight; color:@text; }
-QDockWidget { color:@text; }
-QDockWidget::title { background:@base; padding:5px 8px; border-bottom:1px solid @light; font-weight:600; }
+QWidget#drawer { background:@window; border:1px solid @light; }
+QDoubleSpinBox#spreadValue:enabled { color:@fill; }
 QLineEdit#numedit { background:@dark; color:@text; border:none; border-radius:6px; font-weight:600; }
 )");
 }

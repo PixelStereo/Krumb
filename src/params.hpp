@@ -27,6 +27,20 @@ enum P : int
   Count
 };
 
+// The spread parameter of a control, when its dial has one.
+constexpr P deviationOf(P id)
+{
+  switch(id)
+  {
+    case Density: return DensityDev;
+    case Position: return PositionDev;
+    case Duration: return DurationDev;
+    case Rate: return RateDev;
+    case Gain: return GainDev;
+    default: return Count;
+  }
+}
+
 struct Def
 {
   P id;

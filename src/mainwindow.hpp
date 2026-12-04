@@ -11,7 +11,6 @@
 #include <pxs/core/tree/tree.h>
 
 #include <QComboBox>
-#include <QDockWidget>
 #include <QElapsedTimer>
 #include <QListWidget>
 #include <QMenu>
@@ -27,6 +26,8 @@
 #include <functional>
 #include <memory>
 
+class QTabWidget;
+
 namespace app
 {
 class MainWindow : public QMainWindow
@@ -38,6 +39,7 @@ public:
   void openPath(const QString& path); // a sound, a folder of sounds or a project
   void saveTo(const QString& dir) { m_project = dir; saveProject(false); }
   void openDock(const QString& which); // "presets" or "midi", as the buttons do
+  QPixmap capture();
   int centralWidth() const { return centralWidget()->width(); }
 
 protected:
@@ -47,6 +49,7 @@ protected:
   void keyReleaseEvent(QKeyEvent*) override;
   bool eventFilter(QObject*, QEvent*) override;
   void closeEvent(QCloseEvent*) override;
+  void moveEvent(QMoveEvent*) override;
 
 private:
   enum class From { Panel, Osc, Project, Mapping };
@@ -57,15 +60,15 @@ private:
   void audioSettings();
   void openMidi();
   void fillPresetMenu();
-  void buildMidiPanel();
+  QWidget* buildMidiPanel();
   void refreshMidiList();
   void showMidiSelection();
   void armLearn(const QString& path);
   void endLearn();
   void showHelp(QWidget* under);
-  bool anyDockOpen() const;
-  void setDockOpen(QDockWidget* dock, bool on);
-  void syncDocks();
+  void setDrawerOpen(int tab, bool on);
+  void positionDrawer();
+  void syncDrawerButtons();
   void onMidiEvent(const InteractionEvent& e); // the port's thread
 
   void chooseFile();
@@ -118,11 +121,8 @@ private:
   QPushButton* m_library_chip{};
   QPushButton* m_map_chip{};
   QPushButton* m_trigger{};
-  QDockWidget* m_presets_dock{};
-  QDockWidget* m_midi_dock{};
-  QList<QDockWidget*> m_docks;
-  bool m_docks_open{false};
-  int m_central_before{0}, m_dock_delta{0};
+  QWidget* m_drawer{};
+  QTabWidget* m_drawer_tabs{};
   QElapsedTimer m_tick;
   QListWidget* m_map_list{};
   QLabel* m_map_hint{};

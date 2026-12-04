@@ -26,21 +26,21 @@ int main(int argc, char** argv)
   parser.addOption(save);
   QCommandLineOption shot("screenshot", "Save the window to a PNG after a second, then quit", "file");
   parser.addOption(shot);
-  QCommandLineOption size("size", "Open the window at this size, as 1320x920", "WxH");
+  QCommandLineOption size("size", "Set the fixed window size, as 1216x720", "WxH");
   parser.addOption(size);
   QCommandLineOption dock("dock", "Open a dock (presets or midi) after a third of a second, and tell the width of the controls before and after", "which");
   parser.addOption(dock);
   parser.process(a);
 
   app::MainWindow w;
-  QSize at(1320, 920);
+  QSize at(1216, 720);
   if(parser.isSet(size))
   {
     const auto wh = parser.value(size).split('x');
     if(wh.size() == 2)
       at = {wh[0].toInt(), wh[1].toInt()};
   }
-  w.resize(at);
+  w.setFixedSize(at.expandedTo(w.minimumSizeHint()));
   w.show();
   if(!parser.positionalArguments().isEmpty())
     w.openPath(parser.positionalArguments().first());
@@ -57,6 +57,6 @@ int main(int argc, char** argv)
   if(parser.isSet(save))
     QTimer::singleShot(2500, [&] { w.saveTo(parser.value(save)); a.quit(); });
   if(parser.isSet(shot))
-    QTimer::singleShot(parser.isSet(dock) ? 1500 : 1200, [&] { w.grab().save(parser.value(shot)); a.quit(); });
+    QTimer::singleShot(parser.isSet(dock) ? 1500 : 1200, [&] { w.capture().save(parser.value(shot)); a.quit(); });
   return a.exec();
 }

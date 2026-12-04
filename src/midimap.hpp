@@ -35,6 +35,7 @@ public:
   // The controllers, heard on whichever thread; `thru` sees each event first (the notes of the keyboard)
   void setThru(std::function<void(const InteractionEvent&)> thru) { m_thru = std::move(thru); }
   void setWanted(bool on) { m_inputs.setWanted(on); }
+  bool hasInputs() const { return !m_inputs.open().isEmpty(); }
 
   // Learning: the next controller that moves drives the control
   void arm(const QString& path);
