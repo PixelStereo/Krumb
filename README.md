@@ -20,7 +20,7 @@ Quantize is a list of grids (notes, bars, seconds) at the Tempo control; Duratio
 
 ## Source
 
-`src/granola/` is the Granola processor as it is in score (one edit: `sanitize_inputs` lists its inputs instead of reflecting on them).
+`src/granola/` is the Granola processor from score. In Krumb, `sanitize_inputs` lists its inputs explicitly, and folder playback checks the loaded sound set supplied by the host.
 `src/compat/` is the little of avendish, libossia, libremidi and rnd it needs, so it builds here without Boost.
 `src/host.*` is what a host gives it: the controls, the sounds, MIDI, a clock, the outputs.
 
@@ -37,6 +37,12 @@ git clone --recurse-submodules <this repository>
 
 or `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build`. Qt 6.4 or later with Multimedia.
 `third_party/pxs-qt` is pinned to its release tag v0.72.0 (which pins pxs-core v0.25.0).
+
+## Bela
+
+See [Krumb on Bela](Bela/README.md) for the headless build. In the desktop app,
+**Engine → Connect to Bela…** switches the controls and keyboard to a running
+Bela instance via OSCQuery. **Engine → Use local engine** restores local playback.
 
 ## Releases
 

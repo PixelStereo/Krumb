@@ -4,6 +4,7 @@
 // Pieces of halp (sound_view, sound_pin, grid, tick_musical) are copied from
 // avendish, GPL-3.0-or-later.
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <cstdlib>
@@ -87,7 +88,7 @@ enum class message_type : uint8_t
 };
 struct message
 {
-  std::vector<uint8_t> bytes;
+  std::array<uint8_t, 3> bytes;
   int64_t timestamp{};
 };
 }

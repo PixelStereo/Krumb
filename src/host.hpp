@@ -63,7 +63,7 @@ public:
   double get(P id) const noexcept { return m_values[id].load(std::memory_order_relaxed); }
   void trigger() noexcept { m_trigger.store(true, std::memory_order_relaxed); }
   void midi(uint8_t status, uint8_t d1, uint8_t d2); // any thread
-  void configure(double rate); // audio stopped
+  void configure(double rate, int outputCapacity = 0); // audio stopped
   double rate() const { return m_rate; }
   void setLibrary(std::shared_ptr<Library> lib);
   void collect(); // frees what the audio thread let go of, once no grain pins it
@@ -80,11 +80,13 @@ public:
   float takePeak() noexcept { return m_peak.exchange(0.f, std::memory_order_relaxed); }
 
   // ---- the audio thread
+  void midiRealtime(uint8_t status, uint8_t d1, uint8_t d2) noexcept;
   void render(float* out, int frames, int channels) noexcept;
 
 private:
   void applyParams() noexcept;
   void takeLibrary() noexcept;
+  void reserveOutputs(int n);
   void setOutputs(int n);
 
   std::array<std::atomic<float>, Count> m_values;
@@ -104,7 +106,7 @@ private:
   std::atomic<float> m_peak{0.f};
   std::shared_ptr<Library> m_lib;
 
-  std::vector<std::array<uint8_t, 3>> m_midi_in, m_midi_now;
+  std::vector<std::array<uint8_t, 3>> m_midi_in, m_midi_now, m_midi_rt;
   std::mutex m_midi_lock;
 
   std::array<float, Count> m_applied;

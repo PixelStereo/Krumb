@@ -1,5 +1,6 @@
 #pragma once
 #include "audio.hpp"
+#include "belaremote.hpp"
 #include "host.hpp"
 #include "widgets.hpp"
 
@@ -14,8 +15,12 @@
 #include <QMainWindow>
 #include <QTimer>
 #include <array>
+#include <atomic>
 #include <functional>
 #include <memory>
+
+class QAction;
+class QPushButton;
 
 namespace app
 {
@@ -40,6 +45,12 @@ private:
   void build();
   void declare();
   void set(P id, double value, From from);
+  void connectBela();
+  void setBelaMode(bool active);
+  void syncRemote();
+  void refreshSoundList();
+  double value(P id) const;
+  void trigger();
   void startAudio();
   void audioSettings();
   void openMidi();
@@ -61,6 +72,16 @@ private:
   void setProjectPath(const QString& dir);
   void note(int n, int velocity); // velocity 0: off; this thread
 
+  BelaRemote m_remote{this};
+  std::atomic_bool m_forward_midi{false};
+  QAction* m_connect_bela{};
+  QAction* m_use_local{};
+  QAction* m_file_menu{};
+  QAction* m_audio_settings_action{};
+  QAction* m_preset_action{};
+  QPushButton* m_open_file{};
+  QPushButton* m_open_folder{};
+  QPushButton* m_preset_button{};
   Host m_host;
   std::unique_ptr<AudioOutput> m_audio;
   AudioSettings m_audio_settings;
