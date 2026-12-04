@@ -29,7 +29,7 @@ void Grain::reset() noexcept
 void Grain::set(Params p) noexcept
 {
   // Too short to read a grain from, or nothing to read: no grain
-  if(p.source.frames < 4 || p.source.channels < 1 || !p.source.data)
+  if(p.source.frames < 4 || !p.source)
   {
     reset();
     return;
@@ -44,7 +44,13 @@ void Grain::set(Params p) noexcept
   const int offset = std::clamp(p.channel_offset, 0, sound_channels - 1);
   const int read = std::min(m_channels, sound_channels);
   for(int c = 0; c < m_channels; c++)
-    m_chan[c] = p.source.data[std::min(std::min(c, read - 1) + offset, sound_channels - 1)];
+  {
+    const int channel = std::min(std::min(c, read - 1) + offset, sound_channels - 1);
+    if(p.source.live)
+      m_live_channels[c] = channel;
+    else
+      m_chan[c] = p.source.data[channel];
+  }
 
   // The region, in the buffer: a sample at least, its end the last sample
   const double rs = std::clamp(p.region_start, 0., 1.);
@@ -91,22 +97,32 @@ double Grain::wrap(double idx) const noexcept
   return m_region_start + (r < 0. ? r + m_region_len : r);
 }
 
-double Grain::read_index(double phase) const noexcept
+double Grain::ReadPath::position(double phase) const noexcept
 {
-  const double idx = m_startpoint + (m_backwards ? 1. - phase : phase) * m_playlen;
-  return m_wrap ? wrap(idx) : idx;
+  double index = start + travel * phase;
+  if(loopLength > 0.)
+  {
+    const double offset = std::fmod(index - loopStart, loopLength);
+    index = loopStart + (offset < 0. ? offset + loopLength : offset);
+  }
+  return std::clamp(index / lastSample, 0., 1.);
+}
+
+Grain::ReadPath Grain::readPath() const noexcept
+{
+  if(m_last <= 0.)
+    return {};
+  return {m_startpoint + (m_backwards ? m_playlen : 0.),
+          m_backwards ? -m_playlen : m_playlen,
+          m_region_start, m_wrap ? m_region_len : 0., m_last};
 }
 
 double Grain::position() const noexcept
 {
-  if(m_last <= 0.)
-    return 0.;
-  const double phase
-      = m_phase_counter >= m_max_count ? 1. : double(m_phase_counter) * m_incr;
-  return std::clamp(read_index(phase) / m_last, 0., 1.);
+  return readPath().position(progress());
 }
 
-template <interpolation I, bool Wrap>
+template <interpolation I, bool Wrap, bool Live>
 int Grain::render_as(int n, double* const* out) noexcept
 {
   const int C = m_channels;
@@ -119,6 +135,13 @@ int Grain::render_as(int n, double* const* out) noexcept
     else if(i < m_region_start)
       i += m_region_len;
     return i;
+  };
+
+  const auto sample = [&](int channel, long frame) {
+    if constexpr(Live)
+      return m_source.live->sample(m_source.firstFrame + uint64_t(frame), m_live_channels[channel]);
+    else
+      return m_chan[channel][frame];
   };
 
   for(int s = 0; s < n; s++)
@@ -141,7 +164,7 @@ int Grain::render_as(int n, double* const* out) noexcept
     if constexpr(I == interpolation::none)
     {
       for(int c = 0; c < C; c++)
-        out[c][s] = m_chan[c][i0] * win;
+        out[c][s] = sample(c, i0) * win;
     }
     else if constexpr(I == interpolation::linear)
     {
@@ -153,8 +176,8 @@ int Grain::render_as(int n, double* const* out) noexcept
         past = double(i1) > m_last;
       for(int c = 0; c < C; c++)
       {
-        const double a = m_chan[c][i0];
-        const double b = past ? 0. : m_chan[c][i1];
+        const double a = sample(c, i0);
+        const double b = past ? 0. : sample(c, i1);
         out[c][s] = (a + (b - a) * frac) * win;
       }
     }
@@ -185,10 +208,9 @@ int Grain::render_as(int n, double* const* out) noexcept
       }
       for(int c = 0; c < C; c++)
       {
-        const float* d = m_chan[c];
         out[c][s] = cubic(
-                        before ? 0. : d[im1], d[i0], past1 ? 0. : d[i1],
-                        past2 ? 0. : d[i2], frac)
+                        before ? 0. : sample(c, im1), sample(c, i0), past1 ? 0. : sample(c, i1),
+                        past2 ? 0. : sample(c, i2), frac)
                     * win;
       }
     }
@@ -207,18 +229,24 @@ int Grain::render(int n, double* const* out, interpolation interp) noexcept
 {
   if(!m_active)
     return 0;
+  return m_source.live ? renderSource<true>(n, out, interp) : renderSource<false>(n, out, interp);
+}
+
+template <bool Live>
+int Grain::renderSource(int n, double* const* out, interpolation interp) noexcept
+{
   switch(interp)
   {
     case interpolation::none:
-      return m_wrap ? render_as<interpolation::none, true>(n, out)
-                    : render_as<interpolation::none, false>(n, out);
+      return m_wrap ? render_as<interpolation::none, true, Live>(n, out)
+                    : render_as<interpolation::none, false, Live>(n, out);
     case interpolation::linear:
-      return m_wrap ? render_as<interpolation::linear, true>(n, out)
-                    : render_as<interpolation::linear, false>(n, out);
+      return m_wrap ? render_as<interpolation::linear, true, Live>(n, out)
+                    : render_as<interpolation::linear, false, Live>(n, out);
     case interpolation::cubic:
     default:
-      return m_wrap ? render_as<interpolation::cubic, true>(n, out)
-                    : render_as<interpolation::cubic, false>(n, out);
+      return m_wrap ? render_as<interpolation::cubic, true, Live>(n, out)
+                    : render_as<interpolation::cubic, false, Live>(n, out);
   }
 }
 }

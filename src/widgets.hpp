@@ -6,6 +6,8 @@
 #include <QLineEdit>
 #include <QStringList>
 #include <QWidget>
+#include <QElapsedTimer>
+#include <span>
 #include <bitset>
 #include <memory>
 #include <vector>
@@ -86,28 +88,28 @@ class LevelMeter : public QWidget
 public:
   explicit LevelMeter(QWidget* parent = nullptr);
   QSize minimumSizeHint() const override { return {160, 26}; }
-  void setLevel(float level, float hold, bool clipped); // linear
+  void setLevels(Host& host, int channels);
+  void setLevels(std::span<const float> peaks, unsigned ticks = 1);
   QSize sizeHint() const override { return {240, 26}; }
 
 protected:
   void paintEvent(QPaintEvent*) override;
 
 private:
-  float m_level{0.f}, m_hold{0.f};
-  bool m_clip{false};
+  struct Meter { float level{}, hold{}; int clip{}; };
+  std::array<Meter, Host::meteredOutputs> m_levels{};
+  int m_channels{};
 };
 
-//! A piano from C4 to C6 to play the grains with the mouse. It lights the notes
-//! that are held, from whichever way they come (this keyboard, the computer's
-//! keys, MIDI, OSC); the computer's keys are written on the white ones.
+//! The complete MIDI note range, playable with the mouse.
 class KeyboardStrip : public QWidget
 {
   Q_OBJECT
 public:
-  static constexpr int first = 60, last = 84;
-  explicit KeyboardStrip(QWidget* parent = nullptr) : QWidget(parent) { setFixedHeight(46); setMinimumWidth(260); }
+  static constexpr int first = 0, last = 127;
+  explicit KeyboardStrip(QWidget* parent = nullptr) : QWidget(parent) { setFixedHeight(54); setMinimumWidth(450); }
   void setHeld(int note, bool on);
-  QSize sizeHint() const override { return {560, 46}; }
+  QSize sizeHint() const override { return {850, 54}; }
 signals:
   void pressed(int note);
   void released(int note);
@@ -134,7 +136,9 @@ class WaveformView : public QWidget
 public:
   explicit WaveformView(Host& host, QWidget* parent = nullptr);
   void setSound(std::shared_ptr<Sound> sound);
-  void sync() { update(); }
+  bool hasLiveInput() const { return bool(m_live); }
+  void setLive(std::shared_ptr<Granola::LiveAudio> live, int seconds);
+  void sync();
   QSize sizeHint() const override { return {900, 300}; }
 signals:
   void valueEdited(int param, double value);
@@ -153,6 +157,10 @@ protected:
 
 private:
   void rebuild();
+  void updateGrains();
+  std::size_t sourceFrames() const;
+  double sourceRate() const;
+  int sourceChannels() const;
   double regionLo() const;
   double regionLen() const;
   double keepFactor() const;
@@ -165,6 +173,21 @@ private:
   Host& m_host;
   double m_hover{-1}; // x of the cursor over the sound
   std::shared_ptr<Sound> m_sound;
+  std::shared_ptr<Granola::LiveAudio> m_live;
+  int m_live_seconds{10};
+  uint64_t m_live_end{};
+  std::size_t m_live_frames{};
+  int m_live_refresh{};
+  struct VisualGrain
+  {
+    uint32_t id;
+    Granola::Grain::ReadPath path;
+    uint64_t firstFrame;
+    double birth, seconds, lastSeen, audioProgress;
+  };
+  QElapsedTimer m_animation;
+  double m_last_animation_frame{};
+  std::vector<VisualGrain> m_grains;
   std::vector<std::vector<float>> m_lo, m_hi; // per channel, per pixel column
   GrainSpread m_spread;                            // where the grains start, end and read
   SpreadSettings m_spread_key;

@@ -6,6 +6,8 @@
 
 namespace app
 {
+enum SoundSource { FileSource, FolderSource, WhiteNoiseSource, PinkNoiseSource, CaptureSource, LiveSource };
+
 enum class Kind { Float, Int, Bool, Choice };
 
 enum P : int
@@ -72,7 +74,7 @@ constexpr const char* unitOf(P id) noexcept
 }
 
 inline constexpr Def defs[Count] = {
-  {Source, "sound/source", "Source", "Sound", Kind::Choice, 0, 1, 0, 0, 1, "file,folder", "File,Folder", "Where the sound comes from: one sound file, or a folder of them"},
+  {Source, "sound/source", "Source", "Sound", Kind::Choice, 0, LiveSource, 0, 0, 1, "file,folder,white-noise,pink-noise,capture,live", "File,Folder,White noise,Pink noise,Capture,Live input", "Select a file, folder, noise source or audio capture"},
   {FolderIndex, "sound/file", "Sound in folder", "Sound", Kind::Int, 0, 4095, 0, 0, 1, nullptr, nullptr, "The file of the folder that plays, by its number"},
   {SoundOrder, "sound/order", "Sound order", "Sound", Kind::Choice, 0, 6, 0, 0, 1, "single,random,shuffle,alphabetical,pingpong,randomwalk,bynote",
       "Single file,Random,Shuffle,Alphabetical,Ping-pong,Random walk,By MIDI note", "Which file of the folder each grain plays"},

@@ -20,7 +20,28 @@
 2. **Find a sweet spot.** Click the waveform to set the playback position, then drag the markers to select a region. Change the grain duration, density and pitch to shape the sound.
 3. **Play it.** Use **Continuous** for a steady stream of grains, tap **Trigger**, or play notes with your computer keyboard or a MIDI controller.
 
-Use **MIDI Learn** to map your hardware, or control KRUMB over **OSC/OSCQuery**. Save presets to morph between sounds and save a `.krumb` project to keep your sounds and settings together. You can also run the engine on [Bela](Bela/README.md) and control it from the desktop app.
+Use **MIDI Learn** to map your hardware, or control KRUMB over **OSC/OSCQuery**. The device exposes controls directly at addresses such as `/play/density`. Save presets to morph between sounds and save a `.krumb` project to keep your sounds and settings together. You can also run the engine on [Bela](Bela/README.md) and control it from the desktop app.
+
+### Noise and live audio
+
+In the development build, **Source** also offers **White noise**, **Pink noise** and **Live input**. Choose your interface in **Audio → Audio and MIDI settings…**, then **Arm input**.
+
+- In **Live input**, play the rolling waveform. The right edge is the newest audio.
+- Choose **5**, **10** or **20 seconds**, then turn on **Freeze history** to hold the most recent audio. Click it again to return to the rolling input. **Stop recording** also freezes the take you started with **Record**.
+- Click **Save WAV…** in the capture bar or use **File → Export capture as WAV…** to save the original input audio. Saving a project also stores its capture.
+
+The footer shows all 128 MIDI notes and a peak meter for each output. Turn computer-keyboard notes on or off from **View**.
+
+### Output effects
+
+Open **Effects** (⌘E on macOS) to build a chain for all outputs. Each stereo pair has its own effect state. An unpaired last output is processed in mono. The 13 built-in effects come from NyxMap through [pxs-faust](https://github.com/PixelStereo/pxs-faust) and include filters, EQ, delay, Freeverb, distortion, compressor, noise gate, chorus, flanger, tremolo and stereo width. Reorder effects, bypass them individually and adjust their wet mix. The chain is saved in the project.
+
+
+### Projects and media
+
+On macOS, Finder presents a `.krumb` package as one project document. It contains the project settings and its audio. If a sound has moved, use **File → Relink Missing Media…** to locate the file, the folder, or individual folder entries. **File → Collect Files…** saves a project copy with its sounds and frozen capture inside.
+
+In the preset library, choose **All** or a top-level scope. **All** includes MIDI mappings and the effects chain.
 
 ## Where the code comes from
 

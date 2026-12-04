@@ -79,7 +79,7 @@ jobs:
           Copy-Item $exe dist/package/
           windeployqt --release --multimedia --no-compiler-runtime "dist/package/$appName.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Copy-Item LICENSE dist/package/
+          Copy-Item LICENSE,third_party/pxs-faust/FAUST-LICENSE.txt,third_party/pxs-faust/STK-LICENSE.md dist/package/
           # The Visual C++ runtime next to the executable: nothing else to install
           $crt = Get-ChildItem (Join-Path $env:VCToolsRedistDir "x64") -Directory -Filter "Microsoft.VC*.CRT" | Select-Object -First 1
           if (!$crt) { throw "Microsoft Visual C++ runtime DLLs are missing" }
@@ -165,7 +165,7 @@ jobs:
           ./linuxdeploy-${{ matrix.tools }}.AppImage --appdir AppDir -e build/krumb -d Krumb.desktop -i krumb.png --plugin qt --output appimage
           mv Krumb*.AppImage "$base.AppImage"
           tar -czf "$base.tar.gz" -C AppDir .
-          cp LICENSE AppDir/ 2>/dev/null || true
+          cp LICENSE third_party/pxs-faust/FAUST-LICENSE.txt third_party/pxs-faust/STK-LICENSE.md AppDir/
       - name: Smoke test
         shell: bash # the Debian container's sh has no pipefail
         env:

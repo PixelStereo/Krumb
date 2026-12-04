@@ -1,5 +1,6 @@
 #pragma once
 #include "Window.hpp"
+#include "LiveAudio.hpp"
 
 #include <halp/sound_set.hpp>
 
@@ -26,10 +27,12 @@ struct GrainSource
   const float* const* data{};
   long channels{0};
   double frames{0};
+  const LiveAudio* live{};
+  uint64_t firstFrame{};
 
   explicit operator bool() const noexcept
   {
-    return data && channels > 0 && frames > 0;
+    return (data || live) && channels > 0 && frames > 0;
   }
 };
 
@@ -75,6 +78,18 @@ public:
 
   //! Where it reads, a part of the sound
   double position() const noexcept;
+  struct ReadPath
+  {
+    double start{}, travel{}, loopStart{}, loopLength{}, lastSample{1.};
+    double position(double phase) const noexcept;
+  };
+  ReadPath readPath() const noexcept;
+  double progress() const noexcept
+  {
+    return std::clamp(double(m_phase_counter) * m_incr, 0., 1.);
+  }
+  long lifetimeSamples() const noexcept { return m_max_count; }
+  uint32_t visual_id{};
   int channels() const noexcept { return m_channels; }
 
   // Read by the processor, its panel and its tests
@@ -108,13 +123,15 @@ public:
   double m_last_win{0.}; // the window at its last sample
 
 private:
-  template <interpolation I, bool Wrap>
+  template <interpolation I, bool Wrap, bool Live = false>
   int render_as(int n, double* const* out) noexcept;
-  double read_index(double phase) const noexcept;
+  template <bool Live>
+  int renderSource(int n, double* const* out, interpolation interp) noexcept;
   double wrap(double idx) const noexcept;
 
   // The buffer of each channel it reads
   std::array<const float*, max_channels> m_chan{};
+  std::array<int, max_channels> m_live_channels{};
   int m_channels{1};
 
   double m_last{0};         // its last sample: frames - 1

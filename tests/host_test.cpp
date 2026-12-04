@@ -82,13 +82,127 @@ int main()
   h.setLibrary(f);
   CHECK(run(h, 2, 200) > 0.1, "no sound from a folder");
   CHECK(h.currentFile() == 0, "folder source fell back to the single file");
-  // The level meter: what the output made, silence after it was read
-  h.set(Source, 0);
-  h.takePeak();
-  run(h, 2, 50);
-  const float peak = h.takePeak();
-  CHECK(peak > 0.f && peak < 100.f, "no peak from a sound that plays");
-  CHECK(h.takePeak() == 0.f, "the peak is not reset when read");
+  h.set(Source, FileSource);
+  h.set(Quantize, 0);
+
+  {
+    Host meters;
+    auto sources = std::make_shared<Library>();
+    sources->whiteNoise = makeNoise(false, 48000);
+    sources->pinkNoise = makeNoise(true, 48000);
+    sources->capture = sine(1);
+    meters.setLibrary(sources);
+    meters.set(OutChannels, 1);
+    meters.set(Density, 4);
+    meters.set(Duration, 0.05);
+    for(const int source : {WhiteNoiseSource, PinkNoiseSource, CaptureSource})
+    {
+      meters.set(Source, source);
+      CHECK(run(meters, 2, 100) > 0.1, "an alternate source is silent");
+      const float left = meters.takeOutputPeak(0);
+      CHECK(left > 0.f && left == meters.takeOutputPeak(1), "the duplicated mono output is not metered on both channels");
+      CHECK(meters.takeOutputPeak(0) == 0.f, "the output peak is not reset when read");
+      CHECK(meters.takePeak() > 0.f && meters.takePeak() == 0.f, "the aggregate peak is not reset when read");
+    }
+  }
+
+  {
+    Granola::LiveAudio ring{8, 2, 16};
+    for(uint64_t frame = 0; frame < 24; ++frame)
+      for(int channel = 0; channel < 2; ++channel)
+        ring.write(frame, channel, float(frame + channel * 100));
+    ring.publish(24);
+    CHECK(ring.available(ring.end(), 1) == 8, "recent history length is wrong");
+    CHECK(ring.sample(7, 0) == 0.f && ring.sample(23, 1) == 123.f,
+          "an overwritten slot was returned as old audio");
+
+    Host input;
+    auto sources = std::make_shared<Library>();
+    sources->live = std::make_shared<Granola::LiveAudio>(44100, 1, 44100);
+    for(uint64_t frame = 0; frame < 22050; ++frame)
+      sources->live->write(frame, 0, float(std::sin(double(frame) * 0.03)) * 0.2f);
+    sources->live->publish(22050);
+    input.setLibrary(sources);
+    input.set(Source, LiveSource);
+    input.set(Density, 4);
+    input.set(DurationMode, 1);
+    input.set(DurationTime, 0.08);
+    CHECK(run(input, 2, 150) > 0.1, "live input at a different sample rate is silent");
+    input.setLibrary(std::make_shared<Library>());
+    CHECK(run(input, 2, 10) < 1e-9, "live input still plays after disarming");
+    input.collect();
+    CHECK(sources->live->pins.load() == 0, "disarmed live grains left pinned audio behind");
+  }
+
+  // A ramp encodes its sample index as amplitude. The visual path must match
+  // the actual sample read, even when a backwards grain wraps across the region.
+  {
+    std::array<float, 1025> ramp;
+    for(std::size_t i = 0; i < ramp.size(); ++i)
+      ramp[i] = float(i) / 1024.f;
+    const float* channels[] = {ramp.data()};
+    for(bool wrap : {false, true})
+      for(double rate : {-1., 1.})
+      {
+        Granola::Grain grain;
+        Granola::Grain::Params params;
+        params.source = {channels, 1, double(ramp.size())};
+        params.start = 0.6875;
+        params.duration = 0.125;
+        params.region_start = 0.25;
+        params.region_end = 0.75;
+        params.rate = rate;
+        params.wrap = wrap;
+        grain.set(std::move(params));
+        double first = grain.position();
+        double change = 0.;
+        while(grain.m_active)
+        {
+          const double playhead = grain.readPath().position(grain.progress());
+          double sample{};
+          double* out[] = {&sample};
+          CHECK(grain.render(1, out, Granola::interpolation::linear) == 1, "grain failed to render");
+          CHECK(std::abs(sample - playhead) < 1e-6, "playhead diverged from the sample being read");
+          change = std::max(change, std::abs(playhead - first));
+        }
+        CHECK(change > 0.04, "playhead stayed at the launch position");
+      }
+  }
+
+  {
+    pxs::faust::Chain effects;
+    for(const auto& model : pxs::faust::models)
+    {
+      auto effect = pxs::faust::Effect::create(model.key, 48000);
+      CHECK(effect && !effect->controls().empty(), "a NyxMap effect is unavailable");
+      effects.replace({effect});
+      CHECK(effects.prepare(44100, 3), "effects did not prepare for all channels");
+      float audio[] = {0.25f, -0.5f, 0.125f, -0.25f, 0.5f, 0.375f};
+      effects.process(audio, 2, 3);
+      CHECK(std::isfinite(audio[0]) && std::isfinite(audio[1]), "a NyxMap effect produced non-finite audio");
+      CHECK(std::isfinite(audio[2]) && std::isfinite(audio[5]), "odd output did not stay finite");
+    }
+    auto width = pxs::faust::Effect::create("width", 48000);
+    width->setValue(0, 0.f);
+    effects.replace({width});
+    float stereo[128]{};
+    for(int i = 0; i < 100; ++i)
+    {
+      std::fill_n(stereo, 128, 0.f);
+      stereo[0] = 0.5f;
+      stereo[1] = -0.5f;
+      effects.process(stereo, 64, 2);
+    }
+    CHECK(std::abs(stereo[0] - stereo[1]) < 0.01f, "Stereo width did not change the audio");
+    auto multichannelWidth = pxs::faust::Effect::create("width", 48000, 5);
+    multichannelWidth->setValue(0, 0.f);
+    effects.replace({multichannelWidth});
+    float surround[] = {0.5f, -0.5f, 0.4f, 0.2f, 0.25f};
+    effects.process(surround, 1, 5);
+    CHECK(surround[0] == 0.f && surround[1] == 0.f
+          && std::abs(surround[2] - 0.3f) < 1e-6f && std::abs(surround[3] - 0.3f) < 1e-6f
+          && surround[4] == 0.25f, "effects must process every pair and retain an unpaired output");
+  }
 
   // Libraries swapped while it plays, as often as the panel can: the audio
   // thread's room for them is made by setLibrary, whatever the number

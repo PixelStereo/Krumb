@@ -184,67 +184,94 @@ LevelMeter::LevelMeter(QWidget* parent) : QWidget{parent}
   setFixedHeight(26);
 }
 
-void LevelMeter::setLevel(float level, float hold, bool clipped)
+void LevelMeter::setLevels(Host& host, int channels)
 {
-  if(level == m_level && hold == m_hold && clipped == m_clip)
-    return;
-  m_level = level;
-  m_hold = hold;
-  m_clip = clipped;
+  std::array<float, Host::meteredOutputs> peaks;
+  for(int channel = 0; channel < Host::meteredOutputs; ++channel)
+    peaks[channel] = host.takeOutputPeak(channel);
+  setLevels(std::span(peaks).first(std::clamp(channels, 0, Host::meteredOutputs)));
+}
+
+void LevelMeter::setLevels(std::span<const float> peaks, unsigned ticks)
+{
+  m_channels = std::min(int(peaks.size()), Host::meteredOutputs);
+  for(int channel = 0; channel < Host::meteredOutputs; ++channel)
+  {
+    auto& meter = m_levels[channel];
+    if(channel >= m_channels)
+      meter = {};
+    else
+    {
+      const float peak = peaks[channel];
+      meter.level = std::max(peak, meter.level * std::pow(0.93f, float(ticks)));
+      meter.hold = std::max(peak, meter.hold * std::pow(0.985f, float(ticks)));
+      meter.clip = peak > 1.f ? 45 : std::max(0, meter.clip - int(ticks));
+    }
+  }
   update();
 }
 
 void LevelMeter::paintEvent(QPaintEvent*)
 {
+  if(m_channels == 0)
+    return;
+
   QPainter p(this);
-  p.setRenderHint(QPainter::Antialiasing);
   const auto pal = pxs::current();
-  const QRectF r(0.5, 0.5, width() - 1., 12.);
-  p.setPen(QPen(pal.light, 1));
-  p.setBrush(pal.dark);
-  p.drawRoundedRect(r, 5, 5);
-  // -60 dB at the left, 0 at the right
-  const auto at = [&](float v) {
-    const double db = v > 1e-3f ? 20. * std::log10(double(v)) : -60.;
-    return r.left() + std::clamp((db + 60.) / 60., 0., 1.) * r.width();
+  const double cell = double(width()) / m_channels;
+  const bool showNumbers = cell >= 15.;
+  const double barHeight = showNumbers ? 14. : height() - 2.;
+  const auto fraction = [](float level) {
+    return std::clamp((20. * std::log10(std::max(double(level), 0.001)) + 60.) / 60., 0., 1.);
   };
-  // Cyan, then yellow, then red: the colours of the logo's two sides meeting
-  QLinearGradient g(r.left(), 0, r.right(), 0);
-  g.setColorAt(0., pal.ok);
-  g.setColorAt(0.72, pal.ok.lighter(115));
-  g.setColorAt(0.86, pal.warn);
-  g.setColorAt(1., pal.bad);
-  p.setPen(Qt::NoPen);
-  p.setBrush(g);
-  p.save();
-  QPainterPath clip;
-  clip.addRoundedRect(r.adjusted(1.5, 1.5, -1.5, -1.5), 4, 4);
-  p.setClipPath(clip);
-  p.drawRect(QRectF(r.left() + 1, r.top() + 1, std::max(at(m_level) - r.left() - 1, 0.), r.height() - 2));
-  p.restore();
-  if(m_hold > 1e-3f)
+  p.setFont(QFont(font().family(), 8));
+  if(m_channels <= 2)
   {
-    p.setPen(QPen(pal.text, 2, Qt::SolidLine, Qt::RoundCap));
-    p.drawLine(QPointF(at(m_hold), r.top() + 3), QPointF(at(m_hold), r.bottom() - 3));
+    const double row = double(height()) / m_channels;
+    for(int channel = 0; channel < m_channels; ++channel)
+    {
+      const auto& meter = m_levels[channel];
+      const QRectF slot(20., channel * row + 2., std::max(1., width() - 21.), row - 4.);
+      p.setPen(pal.muted);
+      p.drawText(QRectF(0., channel * row, 16., row), Qt::AlignVCenter | Qt::AlignRight,
+                 QString::number(channel + 1));
+      p.fillRect(slot, pal.dark);
+      QLinearGradient gradient(slot.left(), 0., slot.right(), 0.);
+      gradient.setColorAt(0., pal.ok);
+      gradient.setColorAt(0.82, pal.ok);
+      gradient.setColorAt(1., pal.warn);
+      p.fillRect(QRectF(slot.left(), slot.top(), slot.width() * fraction(meter.level), slot.height()), gradient);
+      if(meter.hold > 0.001f)
+      {
+        const double x = slot.left() + slot.width() * fraction(meter.hold);
+        p.setPen(pal.text);
+        p.drawLine(QPointF(x, slot.top()), QPointF(x, slot.bottom()));
+      }
+      if(meter.clip)
+        p.fillRect(QRectF(slot.right() - 5., slot.top(), 5., slot.height()), pal.bad);
+    }
+    return;
   }
-  if(m_clip)
+  for(int channel = 0; channel < m_channels; ++channel)
   {
-    p.setPen(Qt::NoPen);
-    p.setBrush(pal.bad);
-    p.drawRoundedRect(QRectF(r.right() - 9, r.top() + 2, 7, r.height() - 4), 3, 3);
-  }
-  // The scale
-  QFont small = font();
-  small.setPointSizeF(std::max(small.pointSizeF() * 0.78, 7.));
-  p.setFont(small);
-  p.setPen(pal.placeholder);
-  for(int db : {-60, -48, -36, -24, -12, -6, 0})
-  {
-    const double x = r.left() + (db + 60.) / 60. * r.width();
-    p.drawLine(QPointF(x, r.bottom() + 2), QPointF(x, r.bottom() + 4));
-    const QString t = db == 0 ? QStringLiteral("0 dB") : QString::number(db);
-    const double tw = QFontMetricsF(small).horizontalAdvance(t);
-    p.drawText(QPointF(std::clamp(x - tw / 2, 0., width() - tw), height() - 1.5), t);
+    const auto& meter = m_levels[channel];
+    const QRectF slot(channel * cell + 1., 1., std::max(1., cell - 2.), barHeight);
+    p.fillRect(slot, pal.dark);
+    const double filled = barHeight * fraction(meter.level);
+    p.fillRect(QRectF(slot.left(), slot.bottom() - filled, slot.width(), filled),
+               meter.clip ? pal.bad : meter.level > 0.75f ? pal.warn : pal.ok);
+    if(meter.hold > 0.001f)
+    {
+      const double y = slot.bottom() - barHeight * fraction(meter.hold);
+      p.setPen(pal.text);
+      p.drawLine(QPointF(slot.left(), y), QPointF(slot.right(), y));
+    }
+    if(showNumbers)
+    {
+      p.setPen(pal.muted);
+      p.drawText(QRectF(channel * cell, barHeight + 1., cell, height() - barHeight - 1.),
+                 Qt::AlignCenter, QString::number(channel + 1));
+    }
   }
 }
 
@@ -368,30 +395,30 @@ void NumberBox::edit()
 // ------------------------------------------------------------- KeyboardStrip
 namespace
 {
-bool isBlack(int note)
+constexpr bool isBlack(int note)
 {
   const int n = note % 12;
   return n == 1 || n == 3 || n == 6 || n == 8 || n == 10;
 }
-int whiteIndex(int note) // how many white keys lie below it, from the first
+
+constexpr int whiteIndex(int note)
 {
-  int n = 0;
-  for(int i = KeyboardStrip::first; i < note; i++)
-    n += !isBlack(i);
-  return n;
+  constexpr std::array before{0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6};
+  return (note / 12) * 7 + before[note % 12];
 }
+
+constexpr int octaveLabelHeight = 13;
 }
 
 QRectF KeyboardStrip::keyRect(int note) const
 {
-  int whites = 0;
-  for(int i = first; i <= last; i++)
-    whites += !isBlack(i);
-  const double kw = double(width()) / whites;
+  const double kw = double(width()) / whiteIndex(last + 1);
+  const double keyHeight = height() - octaveLabelHeight;
+  const double x = whiteIndex(note) * kw;
   if(!isBlack(note))
-    return QRectF(whiteIndex(note) * kw, 0, kw, height());
+    return QRectF(x, 0, kw, keyHeight);
   const double bw = kw * 0.62;
-  return QRectF(whiteIndex(note) * kw - bw / 2, 0, bw, height() * 0.6);
+  return QRectF(x - bw / 2, 0, bw, keyHeight * 0.62);
 }
 
 int KeyboardStrip::noteAt(QPointF p) const
@@ -417,23 +444,28 @@ void KeyboardStrip::paintEvent(QPaintEvent*)
   p.setRenderHint(QPainter::Antialiasing);
   p.setOpacity(isEnabled() ? 1. : 0.4);
   const auto pal = pxs::current();
-  static const char* letters[] = {"A", "", "S", "", "D", "F", "", "G", "", "H", "", "J", "K"};
   for(int pass = 0; pass < 2; pass++)
     for(int n = first; n <= last; n++)
     {
       if(isBlack(n) != (pass == 1))
         continue;
-      const QRectF r = keyRect(n).adjusted(0.5, 0.5, -0.5, -0.5);
-      const bool held = m_held[n];
-      p.setPen(QPen(pal.dark, 1));
-      p.setBrush(held ? pal.out : (pass == 1 ? pal.shadow : pal.text.darker(108)));
-      p.drawRoundedRect(r, 3, 3);
-      if(pass == 0 && n - first < 13 && *letters[n - first])
-      {
-        p.setPen(held ? pal.dark : pal.muted.darker(120));
-        p.drawText(r.adjusted(0, 0, 0, -3), Qt::AlignHCenter | Qt::AlignBottom, letters[n - first]);
-      }
+      const QRectF r = keyRect(n).adjusted(0.35, 0.35, -0.35, -0.35);
+      p.setPen(QPen(pal.dark, 0.7));
+      p.setBrush(m_held[n] ? pal.out : (pass == 1 ? pal.shadow : pal.text.darker(108)));
+      p.drawRoundedRect(r, 1.5, 1.5);
     }
+
+  auto labels = font();
+  labels.setPixelSize(10);
+  p.setFont(labels);
+  p.setPen(pal.muted);
+  for(int note = first; note <= last; note += 12)
+  {
+    const auto key = keyRect(note);
+    const auto label = QStringLiteral("C%1").arg(note / 12 - 1);
+    p.drawText(QRectF(key.left(), key.bottom(), 30, octaveLabelHeight),
+               Qt::AlignLeft | Qt::AlignVCenter, label);
+  }
 }
 
 void KeyboardStrip::press(int note)
@@ -466,39 +498,122 @@ WaveformView::WaveformView(Host& host, QWidget* parent)
     : QWidget(parent)
     , m_host{host}
 {
+  m_animation.start();
+  m_grains.reserve(2 * Host::heads);
   setMinimumHeight(120);
   setMouseTracking(true);
 }
 
 void WaveformView::setSound(std::shared_ptr<Sound> sound)
 {
+  m_live.reset();
+  m_grains.clear();
   m_sound = std::move(sound);
   rebuild();
   update();
 }
 
+void WaveformView::setLive(std::shared_ptr<Granola::LiveAudio> live, int seconds)
+{
+  if(!m_sound && m_live == live && m_live_seconds == seconds)
+    return;
+  if(m_live != live)
+    m_grains.clear();
+  m_sound.reset();
+  m_live = std::move(live);
+  m_live_seconds = seconds;
+  rebuild();
+  update();
+}
+
+void WaveformView::sync()
+{
+  // Refresh the overview at 15 Hz while the grain indicators update at 60 Hz.
+  if(m_live && ++m_live_refresh >= 4)
+  {
+    m_live_refresh = 0;
+    rebuild();
+  }
+  updateGrains();
+  update();
+}
+
+void WaveformView::updateGrains()
+{
+  const double now = double(m_animation.nsecsElapsed()) * 1e-9;
+  const double step = std::clamp(now - m_last_animation_frame, 0., 0.035);
+  m_last_animation_frame = now;
+  const auto frame = m_host.headMotions();
+  for(int i = 0; i < frame.count; ++i)
+  {
+    const auto& head = frame.grains[i];
+    const auto existing = std::find_if(m_grains.begin(), m_grains.end(), [&](const auto& grain) {
+      return grain.id == head.id;
+    });
+    if(existing != m_grains.end())
+    {
+      existing->lastSeen = now;
+      if(head.progress != existing->audioProgress)
+      {
+        // Follow fresh audio positions without jumping when a device renders several blocks at once.
+        const double anchor = now - head.progress * head.seconds;
+        existing->birth += std::clamp(anchor - existing->birth, -0.4 * step, 0.4 * step);
+        existing->audioProgress = head.progress;
+      }
+    }
+    else if(head.seconds > 0.)
+      m_grains.push_back({head.id, head.path, head.firstFrame, now - head.progress * head.seconds,
+                          head.seconds, now, head.progress});
+  }
+  std::erase_if(m_grains, [now](const auto& grain) {
+    return now - grain.lastSeen > 0.045
+           && (now > grain.birth + grain.seconds || now - grain.lastSeen > 0.12);
+  });
+}
+
+std::size_t WaveformView::sourceFrames() const
+{
+  return m_live ? m_live_frames : m_sound ? m_sound->frames() : 0;
+}
+
+double WaveformView::sourceRate() const
+{
+  return m_live ? m_live->rate : m_sound ? m_sound->rate : 1.;
+}
+
+int WaveformView::sourceChannels() const
+{
+  return m_live ? m_live->channels : m_sound ? m_sound->channels() : 0;
+}
+
 void WaveformView::rebuild()
 {
-  m_lo.clear();
-  m_hi.clear();
-  if(!m_sound || m_sound->channels() == 0)
-    return;
+  if(m_live)
+  {
+    m_live_end = m_live->end();
+    m_live_frames = std::size_t(m_live->available(m_live_end, m_live_seconds));
+  }
   const int w = std::max(width(), 1);
-  const int shown = std::min(m_sound->channels(), 8);
-  m_lo.assign(shown, std::vector<float>(w, 0.f));
-  m_hi.assign(shown, std::vector<float>(w, 0.f));
-  const double n = double(m_sound->frames());
+  const int shown = std::min(sourceChannels(), 8);
+  m_lo.resize(shown);
+  m_hi.resize(shown);
+  const auto frames = sourceFrames();
   for(int c = 0; c < shown; c++)
   {
-    const auto& d = m_sound->data[c];
+    m_lo[c].resize(w);
+    m_hi[c].resize(w);
     for(int x = 0; x < w; x++)
     {
-      const auto a = std::size_t(n * x / w), b = std::min(std::size_t(n * (x + 1) / w) + 1, d.size());
+      const auto a = frames * x / w;
+      const auto b = std::min(frames * (x + 1) / w + 1, frames);
+      const auto step = m_live ? std::max(std::size_t(1), (b - a) / 24) : std::size_t(1);
       float lo = 0.f, hi = 0.f;
-      for(auto i = a; i < b; i++)
+      for(auto i = a; i < b; i += step)
       {
-        lo = std::min(lo, d[i]);
-        hi = std::max(hi, d[i]);
+        const float sample = m_live ? m_live->sample(m_live_end - frames + i, c)
+                                    : m_sound->data[c][i];
+        lo = std::min(lo, sample);
+        hi = std::max(hi, sample);
       }
       m_lo[c][x] = lo;
       m_hi[c][x] = hi;
@@ -524,9 +639,9 @@ double WaveformView::partOfRegion() const
 {
   if(m_host.get(DurationMode) < 0.5)
     return m_host.get(Duration) * keepFactor();
-  if(!m_sound || m_sound->frames() == 0)
+  if(sourceFrames() == 0)
     return 0.;
-  return m_host.get(DurationTime) * keepFactor() * m_sound->rate / (double(m_sound->frames()) * regionLen());
+  return m_host.get(DurationTime) * keepFactor() * sourceRate() / (double(sourceFrames()) * regionLen());
 }
 SpreadSettings WaveformView::spreadSettings() const
 {
@@ -539,8 +654,8 @@ SpreadSettings WaveformView::spreadSettings() const
   s.regionLen = regionLen();
   s.timed = m_host.get(DurationMode) > 0.5;
   s.dur = m_host.get(Duration);
-  const double frames = m_sound ? double(m_sound->frames()) : 0.;
-  s.durPart = frames > 0. ? m_host.get(DurationTime) * m_sound->rate / frames : 0.;
+  const double frames = double(sourceFrames());
+  s.durPart = frames > 0. ? m_host.get(DurationTime) * sourceRate() / frames : 0.;
   s.durDev = m_host.get(DurationDev);
   s.keepTime = m_host.get(KeepTime) > 0.5;
   s.rate = m_host.get(Rate);
@@ -566,7 +681,7 @@ void WaveformView::paintEvent(QPaintEvent*)
   p.setRenderHint(QPainter::Antialiasing);
   p.setClipPath(frame);
   p.fillRect(rect(), pal.dark);
-  if(!m_sound || m_lo.empty())
+  if(m_lo.empty())
   {
     p.setRenderHint(QPainter::Antialiasing);
     QColor edge = pal.muted;
@@ -750,23 +865,49 @@ void WaveformView::paintEvent(QPaintEvent*)
     p.drawPolygon(tab, 3);
   }
 
-  // Each playing grain: a faint line at where it reads, and a dot as big and bright as its window, at a height of its own
+  // Follow the grain's read path horizontally and its lifetime vertically.
   const int heads = m_host.headCount();
+  const double now = double(m_animation.nsecsElapsed()) * 1e-9;
   p.setRenderHint(QPainter::Antialiasing);
-  for(int i = 0; i < heads; i++)
+  p.setPen(Qt::NoPen);
+  for(const auto& grain : m_grains)
   {
-    const double amp = m_host.headAmp(i);
-    const double x = std::round(m_host.headPos(i) * w) + 0.5;
-    QColor line = pal.text;
-    line.setAlpha(int(18 + amp * 50));
+    const double progress = std::clamp((now - grain.birth) / grain.seconds, 0., 1.);
+    const double position = grain.path.position(progress);
+    double visiblePosition = position;
+    if(m_live)
+    {
+      if(m_live_frames < 2)
+        continue;
+      const double frame = double(grain.firstFrame) + position * grain.path.lastSample;
+      visiblePosition = (frame - double(m_live_end - m_live_frames)) / double(m_live_frames - 1);
+      if(visiblePosition < 0. || visiblePosition > 1.)
+        continue;
+    }
+    const double x = std::clamp(visiblePosition * w, 3., std::max(3., w - 3.));
+    const double y = h - band - 8 - progress * std::max(0., h - 2 * band - 16);
+    const double edge = std::clamp(std::min(progress, 1. - progress) * 8., 0., 1.);
+    const double gone = std::clamp((0.12 - (now - grain.lastSeen)) / 0.075, 0., 1.);
+    double seam = 1.;
+    if(grain.path.loopLength > 0.)
+    {
+      const double offset = position * grain.path.lastSample - grain.path.loopStart;
+      const double length = grain.path.loopLength;
+      const double fadeDistance = std::min(length * 0.15,
+          std::abs(grain.path.travel) * 0.006 / grain.seconds);
+      if(fadeDistance > 0.)
+        seam = std::clamp(std::min(offset, length - offset) / fadeDistance, 0., 1.);
+    }
+    const double opacity = edge * gone * seam;
+    QColor line = pal.warn;
+    line.setAlphaF(0.23 * opacity);
     p.setPen(QPen(line, 1));
-    p.drawLine(QPointF(x, 0), QPointF(x, h));
-    QColor dot = pal.warn;
-    dot.setAlpha(int(90 + amp * 165));
-    const double y = band + 8 + std::fmod(i * 0.6180339887, 1.) * (h - 2 * band - 16);
+    p.drawLine(QPointF(x, band), QPointF(x, h - band));
     p.setPen(Qt::NoPen);
+    QColor dot = pal.warn;
+    dot.setAlphaF(0.9 * opacity);
     p.setBrush(dot);
-    p.drawEllipse(QPointF(x, y), 2. + 3. * amp, 2. + 3. * amp);
+    p.drawEllipse(QPointF(x, y), 3., 3.);
   }
 
   // The point under the cursor, in seconds
@@ -776,7 +917,8 @@ void WaveformView::paintEvent(QPaintEvent*)
     hv.setAlpha(70);
     p.setPen(QPen(hv, 1, Qt::DotLine));
     p.drawLine(QPointF(m_hover, 0), QPointF(m_hover, h));
-    const QString t = QString::number(m_hover / w * m_sound->seconds(), 'f', 2) + " s";
+    const double position = m_hover / w - (m_live ? 1. : 0.);
+    const QString t = QString::number(position * double(sourceFrames()) / sourceRate(), 'f', 2) + " s";
     const QFontMetrics fmh(font());
     const double tw = fmh.horizontalAdvance(t) + 10;
     const double tx = std::clamp(m_hover + 6, 4., w - tw - 4.);
@@ -792,8 +934,9 @@ void WaveformView::paintEvent(QPaintEvent*)
   // What the grains are doing, in numbers
   p.setPen(pal.text);
   p.drawText(QRect(12, 5, w - 24, 16), Qt::AlignLeft | Qt::AlignVCenter,
-      QString("%1  ·  %2 s  ·  %3 ch  ·  %4 Hz").arg(QString::fromStdString(m_sound->name)).arg(m_sound->seconds(), 0, 'f', 2)
-          .arg(m_sound->channels()).arg(int(m_sound->rate)));
+      QString("%1  ·  %2 s  ·  %3 ch  ·  %4 Hz")
+          .arg(m_live ? tr("Live input") : QString::fromStdString(m_sound->name))
+          .arg(double(sourceFrames()) / sourceRate(), 0, 'f', 2).arg(sourceChannels()).arg(int(sourceRate())));
   p.setPen(pal.muted);
   p.drawText(QRect(12, 21, w - 24, 16), Qt::AlignLeft | Qt::AlignVCenter,
       tr("Position %1 \u00b1 %2 %  \u00b7  %n grain(s) playing", nullptr, heads)
@@ -803,7 +946,7 @@ void WaveformView::paintEvent(QPaintEvent*)
 
 void WaveformView::mousePressEvent(QMouseEvent* e)
 {
-  if(!m_sound)
+  if(sourceFrames() == 0)
     return;
   const double w = std::max(width(), 1), x = std::clamp(e->position().x() / w, 0., 1.);
   const double grab = 7. / w;

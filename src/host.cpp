@@ -1,10 +1,44 @@
 #include "host.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <random>
 #include <cmath>
 
 namespace app
 {
+std::shared_ptr<Sound> makeNoise(bool pink, int rate)
+{
+  auto sound = std::make_shared<Sound>();
+  sound->name = pink ? "Pink noise" : "White noise";
+  sound->rate = rate;
+  auto& samples = sound->data.emplace_back(std::size_t(rate) * 8);
+  std::mt19937 engine(0x4b52554du);
+  const auto white = [&] { return double(engine()) / double(engine.max()) * 2. - 1.; };
+  // Sum independently refreshed bands at octave-spaced intervals (Voss–McCartney).
+  std::array<double, 16> bands;
+  double sum = 0.;
+  for(auto& band : bands)
+    sum += band = white();
+  for(std::size_t i = 0; i < samples.size(); ++i)
+  {
+    if(pink)
+    {
+      const auto band = std::countr_zero(i + 1);
+      if(band < int(bands.size()))
+      {
+        sum -= bands[band];
+        sum += bands[band] = white();
+      }
+      samples[i] = float((sum + white()) * 0.045);
+    }
+    else
+      samples[i] = float(white() * 0.16);
+  }
+  sound->finish();
+  return sound;
+}
+
 void Library::finish()
 {
   views.clear();
@@ -14,7 +48,8 @@ void Library::finish()
   for(std::size_t i = 0; i < folder.size(); i++)
   {
     auto& s = *folder[i];
-    s.finish();
+    if(s.ptrs.empty())
+      s.finish();
     halp::sound_view v;
     v.name = names[i];
     v.data = s.ptrs.data();
@@ -26,12 +61,28 @@ void Library::finish()
     v.requested = &s.requested;
     views.push_back(v);
   }
-  if(file)
-    file->finish();
+  for(const auto& sound : {file, whiteNoise, pinkNoise, capture})
+    if(sound && sound->ptrs.empty())
+      sound->finish();
+}
+
+std::shared_ptr<Sound> Library::singleSound(int source) const
+{
+  if(source == WhiteNoiseSource)
+    return whiteNoise;
+  if(source == PinkNoiseSource)
+    return pinkNoise;
+  if(source == CaptureSource)
+    return capture;
+  if(source == LiveSource)
+    return {};
+  return file;
 }
 
 bool Library::pinned() const
 {
+  if(live && live->pins.load(std::memory_order_acquire) > 0)
+    return true;
   for(auto& s : folder)
     if(s->pins.load(std::memory_order_acquire) > 0)
       return true;
@@ -59,6 +110,13 @@ Host::Host()
         m_head_pos[i].store(h->pos[i], std::memory_order_relaxed);
         m_head_amp[i].store(h->amp[i], std::memory_order_relaxed);
       }
+      if(std::unique_lock lock{m_visual_lock, std::try_to_lock}; lock)
+      {
+        for(int i = 0; i < n; ++i)
+          m_visual_frame.grains[i] = {h->id[i], h->path[i], h->firstFrame[i],
+                                      h->progress[i], h->seconds[i]};
+        m_visual_frame.count = n;
+      }
       m_head_count.store(n, std::memory_order_relaxed);
       m_scanning.store(h->scanning, std::memory_order_relaxed);
       m_scan.store(h->scan, std::memory_order_relaxed);
@@ -67,6 +125,12 @@ Host::Host()
       m_current.store(c->index, std::memory_order_relaxed);
   };
   configure(48000);
+}
+
+Host::HeadMotionFrame Host::headMotions() const
+{
+  std::lock_guard lock{m_visual_lock};
+  return m_visual_frame;
 }
 
 Host::~Host()
@@ -95,8 +159,11 @@ void Host::setOutputs(int n)
   m_outputs.store(n, std::memory_order_relaxed);
 }
 
-void Host::configure(double rate, int outputCapacity)
+bool Host::configure(double rate, int outputCapacity, int deviceChannels)
 {
+  if(!m_effects.prepare(int(rate), deviceChannels))
+    return false;
+  m_device_channels = deviceChannels;
   reserveOutputs(std::clamp(outputCapacity, 0, 1024));
   g->outputs.audio.samples = m_out_ptrs.data();
   m_rate = rate;
@@ -104,6 +171,7 @@ void Host::configure(double rate, int outputCapacity)
   g->inputs.num_voices.update(*g);
   g->prepare({.rate = rate, .frames = block});
   takeLibrary();
+  return true;
 }
 
 void Host::midi(uint8_t status, uint8_t d1, uint8_t d2)
@@ -150,18 +218,26 @@ void Host::takeLibrary() noexcept
   m_lib = std::move(m_pending);
   m_has_pending.store(false, std::memory_order_release);
 
+  g->inputs.sounds.files = {std::span<const halp::sound_view>(m_lib->views), m_lib->folderPath, m_lib->generation};
+}
+
+void Host::applySound(int source) noexcept
+{
   auto& s = g->inputs.sound.soundfile;
-  if(m_lib->file && m_lib->file->channels() > 0)
+  const auto sound = m_lib ? m_lib->singleSound(source) : nullptr;
+  const auto data = sound && sound->frames() ? sound->ptrs.data() : nullptr;
+  if(s.data == data)
+    return;
+  if(data)
   {
-    s.data = m_lib->file->ptrs.data();
-    s.frames = int64_t(m_lib->file->frames());
-    s.channels = m_lib->file->channels();
-    s.rate = int32_t(m_lib->file->rate);
+    s.data = data;
+    s.frames = int64_t(sound->frames());
+    s.channels = sound->channels();
+    s.rate = int32_t(sound->rate);
   }
   else
     s = {};
-  g->inputs.sounds.files = {std::span<const halp::sound_view>(m_lib->views), m_lib->folderPath, m_lib->generation};
-  g->inputs.sound.update(*g); // asks for the outputs the sound needs
+  g->inputs.sound.update(*g);
 }
 
 void Host::applyParams() noexcept
@@ -173,7 +249,11 @@ void Host::applyParams() noexcept
     field.value = static_cast<E>(std::clamp(int(v(p)), 0, int(defs[p].max)));
   };
 
-  choice(Source, in.source);
+  const int source = int(v(Source));
+  in.source.value = static_cast<decltype(in.source.value)>(source == FolderSource);
+  g->live_input = source == LiveSource && m_lib ? m_lib->live.get() : nullptr;
+  g->live_seconds = m_live_seconds.load(std::memory_order_relaxed);
+  applySound(source);
   in.sound_file.value = std::to_string(int(v(FolderIndex)));
   choice(SoundOrder, in.order);
   choice(ScanFolder, in.scan_folder);
@@ -289,19 +369,38 @@ void Host::render(float* out, int frames, int channels) noexcept
 
     const int made = std::min<int>(g->outputs.audio.channels, int(m_out.size()));
     float* o = out + std::size_t(done) * channels;
-    float peak = 0.f;
     for(int c = 0; c < std::min(made, channels); c++)
       for(int s = 0; s < n; s++)
-      {
-        peak = std::max(peak, float(std::abs(m_out[c][s])));
-        o[s * channels + c] = float(std::clamp(m_out[c][s], -1., 1.));
-      }
-    if(peak > m_peak.load(std::memory_order_relaxed))
-      m_peak.store(peak, std::memory_order_relaxed);
-    // One output only: both sides
+        o[s * channels + c] = float(m_out[c][s]);
+    // The mono engine source feeds both sides of the physical stereo pair.
     if(made == 1 && channels > 1)
       for(int s = 0; s < n; s++)
         o[s * channels + 1] = o[s * channels];
+
+    m_effects.process(o, n, channels);
+
+    const auto publish = [](std::atomic<float>& meter, float peak) {
+      float previous = meter.load(std::memory_order_relaxed);
+      while(peak > previous && !meter.compare_exchange_weak(previous, peak, std::memory_order_relaxed))
+      {
+      }
+    };
+    float peak = 0.f;
+    for(int c = 0; c < channels; c++)
+    {
+      float channelPeak = 0.f;
+      for(int s = 0; s < n; s++)
+      {
+        float& sample = o[s * channels + c];
+        sample = std::isfinite(sample) ? sample : 0.f;
+        channelPeak = std::max(channelPeak, std::abs(sample));
+        sample = std::clamp(sample, -1.f, 1.f);
+      }
+      if(c < meteredOutputs)
+        publish(m_output_peaks[c], channelPeak);
+      peak = std::max(peak, channelPeak);
+    }
+    publish(m_peak, peak);
 
     m_frames_run += n;
     done += n;

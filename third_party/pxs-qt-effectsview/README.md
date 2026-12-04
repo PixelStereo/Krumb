@@ -1,0 +1,1 @@
+This source snapshot is from [pxs-qt PR 107](https://github.com/PixelStereo/pxs-qt/pull/107), commit `15c93cf158a8805dee854cea91adf11eab324ec0`. It builds against the released pxs-qt submodule. Remove this snapshot when KRUMB pins a published pxs-qt release that exports `pxs::effectsview`.

@@ -21,6 +21,9 @@ mkdir -- "$1/src"
 cp -- "$root/src/"{host.cpp,host.hpp,params.hpp} "$1/src/"
 cp -R -- "$root/src/"{compat,granola} "$1/src/"
 
+mkdir -p -- "$1/src/pxs-faust"
+cp -R -- "$root/third_party/pxs-faust/"{src,include,FAUST-LICENSE.txt,STK-LICENSE.md} "$1/src/pxs-faust/"
+
 mkdir -p -- "$1/pxs-core/"{src,include/pxs/core,third_party/nlohmann}
 cp -- "$core/LICENSE" "$1/pxs-core/"
 cp -- "$core/src/"{osc_codec,tree,tree_parameter,tree_osc_bridge,tree_oscquery,tree_oscquery_server,value}.cpp "$1/pxs-core/src/"

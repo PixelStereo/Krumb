@@ -711,6 +711,10 @@ public:
     float tempo;             // of the tick, for the note values the panel shows
     uint8_t amp[max_heads];  // window amplitude
     uint16_t pos[max_heads]; // position in the current sound
+    Grain::ReadPath path[max_heads];
+    uint64_t firstFrame[max_heads];
+    float progress[max_heads], seconds[max_heads];
+    uint32_t id[max_heads];
   };
   // The sound that plays from the folder, and whether it could be decoded
   struct current_sound
@@ -738,6 +742,7 @@ public:
   halp::sound_status ui_sent_status{};
   uint64_t ui_sent_generation{};
   int ui_frame_counter{0}; // throttles the playheads
+  uint32_t visual_id{};
   bool ui_heads_shown{false};
   float ui_sent_tempo{};
 
@@ -969,6 +974,9 @@ public:
 
   // The Sound file's data, to stop the grains of a replaced one: it is freed
   GrainSource last_sound{};
+
+  const LiveAudio* live_input{};
+  int live_seconds{10};
 
   // The folder file the Sound in folder names or indexes, looked up again
   // only when the folder or the value changes

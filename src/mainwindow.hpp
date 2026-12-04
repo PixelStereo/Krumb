@@ -31,10 +31,14 @@
 class QAction;
 class QPushButton;
 class QTabWidget;
+class QProgressBar;
+class QGridLayout;
 
 namespace app
 {
-class MainWindow : public QMainWindow
+class FxPanel;
+
+class MainWindow : public QMainWindow, private pxs::presetview::PresetHost
 {
   Q_OBJECT
 public:
@@ -44,20 +48,21 @@ public:
   void saveTo(const QString& dir) { m_project = dir; saveProject(false); }
   void openDock(const QString& which); // "presets" or "midi", as the buttons do
   QPixmap capture();
-  int centralWidth() const { return centralWidget()->width(); }
+  int centralWidth() const { return m_controls->width(); }
 
 protected:
   void dragEnterEvent(QDragEnterEvent*) override;
   void dropEvent(QDropEvent*) override;
+  void releaseComputerKeys();
   void keyPressEvent(QKeyEvent*) override;
   void keyReleaseEvent(QKeyEvent*) override;
   bool eventFilter(QObject*, QEvent*) override;
   void closeEvent(QCloseEvent*) override;
-  void moveEvent(QMoveEvent*) override;
 
 private:
   enum class From { Panel, Osc, Project, Mapping };
   void build();
+  std::vector<std::pair<QString, QString>> scopes() const override;
   void declare();
   void set(P id, double value, From from);
   void connectBela();
@@ -68,6 +73,11 @@ private:
   void trigger();
   void startAudio();
   void audioSettings();
+  void armInput(bool on);
+  void updateCapture();
+  void acceptCapture(std::shared_ptr<Sound> sound, bool select = true);
+  void finishCapture();
+  void exportCapture();
   void openMidi();
   void fillPresetMenu();
   QWidget* buildMidiPanel();
@@ -77,13 +87,12 @@ private:
   void endLearn();
   void showHelp(QWidget* under);
   void setDrawerOpen(int tab, bool on);
-  void positionDrawer();
   void syncDrawerButtons();
   void onMidiEvent(const InteractionEvent& e); // the port's thread
 
   void chooseFile();
   void chooseFolder();
-  void loadFile(const QString& path);
+  void loadFile(const QString& path, bool select = true);
   void loadFolder(const QString& dir, bool select = true); // select: switches Source to Folder
   void setLibrary(std::shared_ptr<Library> lib);
   void showSound();
@@ -93,8 +102,11 @@ private:
 
   void newProject();
   void openProject();
-  bool saveProject(bool ask);
+  bool saveProject(bool ask, bool collect = false);
   void readProject(const QString& dir);
+  void relinkMissing();
+  void updateMediaStatus();
+  bool hasMissingMedia() const;
   void setProjectPath(const QString& dir);
   void note(int n, int velocity); // velocity 0: off; this thread
 
@@ -103,11 +115,27 @@ private:
   QAction* m_connect_bela{};
   QAction* m_use_local{};
   QAction* m_file_menu{};
+  QAction* m_relink_media{};
   QAction* m_audio_settings_action{};
   QAction* m_library_action{};
   Host m_host;
   std::unique_ptr<AudioOutput> m_audio;
   AudioSettings m_audio_settings;
+  AudioInput m_input;
+  std::shared_ptr<Sound> m_capture_raw;
+  QString m_capture_id;
+  QAction* m_arm_input_action{};
+  QAction* m_export_capture{};
+  QWidget* m_capture_strip{};
+  QPushButton* m_arm_input{};
+  QPushButton* m_freeze{};
+  QPushButton* m_record{};
+  QPushButton* m_save_capture_button{};
+  QComboBox* m_history{};
+  QLabel* m_input_status{};
+  QProgressBar* m_input_level{};
+  bool m_requesting_input{};
+  bool m_history_frozen{};
   QString m_midi_name;
   QMutex m_midi_lock;
   std::unique_ptr<MidiMap> m_map;
@@ -116,6 +144,9 @@ private:
   std::unique_ptr<pxs::OscService> m_osc;
   std::shared_ptr<Library> m_lib = std::make_shared<Library>();
   QString m_project;
+  QString m_missing_file, m_missing_folder, m_missing_capture;
+  QStringList m_folder_paths, m_unavailable_folder_paths;
+  bool m_file_loading{}, m_folder_loading{};
 
   WaveformView* m_wave{};
   WindowView* m_window{};
@@ -125,7 +156,6 @@ private:
   pxs::presetview::PresetView* m_presets{};
   QTimer m_timer;
   std::array<std::function<void(double)>, Count> m_refresh;
-  QString m_quiet_folder; // a folder being read back (a project, a new rate): it does not switch Source
   std::shared_ptr<Sound> m_shown;
   std::array<QWidget*, Count> m_widget{}; // what draws each control, and its caption
   std::array<QWidget*, Count> m_caption{};
@@ -137,9 +167,14 @@ private:
   QPushButton* m_learn{};
   QPushButton* m_library_chip{};
   QPushButton* m_map_chip{};
+  QPushButton* m_fx_chip{};
+  FxPanel* m_fx_panel{};
   QPushButton* m_trigger{};
+  QGridLayout* m_content{};
+  QWidget* m_controls{};
   QWidget* m_drawer{};
   QTabWidget* m_drawer_tabs{};
+  bool m_drawer_expanded{};
   QElapsedTimer m_tick;
   QListWidget* m_map_list{};
   QLabel* m_map_hint{};
@@ -147,8 +182,8 @@ private:
   QScrollArea* m_map_scroll{};
   pxs::filterview::FilterEditor* m_filters{};
   quint64 m_map_selected{0};
+  std::array<bool, 128> m_computer_notes{};
+  bool m_computer_keyboard{true};
   bool m_help_shown{false};
-  float m_peak_hold{0.f}, m_peak_top{0.f};
-  int m_clip_ticks{0};
 };
 }

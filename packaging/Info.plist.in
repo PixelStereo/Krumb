@@ -9,6 +9,27 @@
 <key>CFBundleVersion</key><string>@PROJECT_VERSION@</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>@PROJECT_VERSION@</string>
+<key>CFBundleDocumentTypes</key>
+<array>
+  <dict>
+    <key>CFBundleTypeName</key><string>KRUMB Project</string>
+    <key>CFBundleTypeIconFile</key><string>krumb.icns</string>
+    <key>CFBundleTypeRole</key><string>Editor</string>
+    <key>LSHandlerRank</key><string>Owner</string>
+    <key>LSItemContentTypes</key><array><string>com.pixelstereo.krumb-project</string></array>
+  </dict>
+</array>
+<key>UTExportedTypeDeclarations</key>
+<array>
+  <dict>
+    <key>UTTypeIdentifier</key><string>com.pixelstereo.krumb-project</string>
+    <key>UTTypeDescription</key><string>KRUMB Project</string>
+    <key>UTTypeConformsTo</key><array><string>com.apple.package</string></array>
+    <key>UTTypeTagSpecification</key>
+    <dict><key>public.filename-extension</key><array><string>krumb</string></array></dict>
+  </dict>
+</array>
+<key>NSMicrophoneUsageDescription</key><string>Krumb uses audio input to record and play sounds as grains.</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>Krumb is controlled over OSC and OSCQuery on the local network.</string>
 <key>NSBonjourServices</key><array><string>_oscjson._tcp</string><string>_osc._udp</string></array>
