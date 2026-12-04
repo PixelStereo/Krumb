@@ -51,6 +51,7 @@
 #include <QShortcut>
 #include <QScreen>
 #include <QSpinBox>
+#include <QSplitter>
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QListWidget>
@@ -458,6 +459,16 @@ void MainWindow::build()
   srow->addWidget(separator());
 
   m_presets = new pxs::presetview::PresetView(m_tree);
+  if(auto* panes = m_presets->findChild<QSplitter*>(QString(), Qt::FindDirectChildrenOnly);
+     panes && panes->count() == 2)
+  {
+    panes->setOrientation(Qt::Vertical);
+    panes->setChildrenCollapsible(false);
+    panes->widget(0)->setMaximumHeight(210);
+    panes->setSizes({165, 500});
+    panes->setStretchFactor(0, 0);
+    panes->setStretchFactor(1, 1);
+  }
   m_preset_button = new QToolButton;
   m_preset_button->setText(tr("Presets"));
   m_preset_button->setPopupMode(QToolButton::InstantPopup);
