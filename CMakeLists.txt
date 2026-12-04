@@ -24,6 +24,7 @@ endif()
 
 add_executable(Krumb WIN32 MACOSX_BUNDLE ${KRUMB_ICON}
   src/main.cpp src/mainwindow.cpp src/mainwindow.hpp
+  src/belaremote.cpp src/belaremote.hpp
   src/host.cpp src/host.hpp src/params.hpp
   src/audio.cpp src/audio.hpp
   src/widgets.cpp src/widgets.hpp
@@ -37,7 +38,7 @@ set_target_properties(Krumb PROPERTIES OUTPUT_NAME "${KRUMB_APP_NAME}"
 target_compile_definitions(Krumb PRIVATE KRUMB_VERSION="${KRUMB_VERSION}" KRUMB_NAME="${KRUMB_APP_NAME}")
 target_link_libraries(Krumb PRIVATE
   Qt6::Widgets Qt6::Multimedia
-  pxs::oscquery pxs::presetview pxs::midi pxs::filterview)
+  pxs::oscquery pxs::oscclient pxs::presetview pxs::midi pxs::filterview)
 
 # What the loader makes of a file: ninja loader_test && ./loader_test file.wav [rate]
 add_executable(loader_test EXCLUDE_FROM_ALL tests/loader_test.cpp src/audio.cpp src/host.cpp

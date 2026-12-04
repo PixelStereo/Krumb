@@ -81,6 +81,7 @@ int main()
   h.set(SoundOrder, 2);
   h.setLibrary(f);
   CHECK(run(h, 2, 200) > 0.1, "no sound from a folder");
+  CHECK(h.currentFile() == 0, "folder source fell back to the single file");
   // The level meter: what the output made, silence after it was read
   h.set(Source, 0);
   h.takePeak();

@@ -737,7 +737,7 @@ double Granola::density_at(int s) noexcept
 bool Granola::reads_folder() const noexcept
 {
   return inputs.source.value == decltype(inputs.source.value)::Folder
-         && !inputs.sounds.value.empty();
+         && !inputs.sounds.empty();
 }
 
 float Granola::grain_rate(float base) noexcept

@@ -27,6 +27,9 @@
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QInputDialog>
+#include <QLineEdit>
+#include <QMenu>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -82,9 +85,9 @@ MainWindow::MainWindow()
   m_audio = std::make_unique<AudioOutput>(m_host);
   m_osc = std::make_unique<pxs::OscService>(&m_tree, "Krumb", this);
   m_map = std::make_unique<MidiMap>(MidiMap::Io{
-      [this](P id) { return m_host.get(id); },
+      [this](P id) { return value(id); },
       [this](P id, double v) { set(id, v, From::Mapping); },
-      [this] { m_host.trigger(); }});
+      [this] { trigger(); }});
 
   build();
   declare();
@@ -114,11 +117,25 @@ MainWindow::MainWindow()
         if(quiet)
           m_quiet_folder.clear();
         if(!lib->folder.empty() && m_host.get(Source) < 0.5 && !quiet)
-          set(Source, 1, From::Panel);
+        {
+          if(m_remote.active())
+            m_host.set(Source, 1);
+          else
+            set(Source, 1, From::Panel);
+        }
       });
   connect(&m_loader, &SoundLoader::failed, this, [this](const QString& m) { statusBar()->showMessage(m, 8000); });
 
+  connect(&m_remote, &BelaRemote::opened, this, [this] { setBelaMode(true); });
+  connect(&m_remote, &BelaRemote::updated, this, &MainWindow::syncRemote);
+  connect(&m_remote, &BelaRemote::availabilityChanged, this, &MainWindow::syncRemote);
+  connect(&m_remote, &BelaRemote::failed, this, [this](const QString& reason) {
+    setBelaMode(false);
+    statusBar()->showMessage(tr("Bela connection failed: %1").arg(reason), 10000);
+  });
+
   connect(&m_timer, &QTimer::timeout, this, [this] {
+    m_host.collect();
     m_map->tick(std::min(0.1, double(m_tick.restart()) / 1000.));
     if(m_map_selected && m_map_chip->isChecked())
     {
@@ -126,9 +143,10 @@ MainWindow::MainWindow()
       if(m_map->telemetry(m_map_selected, &t))
         m_filters->setTrace(true, t.input, t.stages);
     }
+    if(m_remote.active())
+      return;
     showSound();
     m_wave->sync();
-    m_host.collect();
     showPeak();
     m_voices->setText(tr("VOICES  %1 / %2").arg(m_host.headCount()).arg(int(m_host.get(MaxVoices))));
   });
@@ -141,6 +159,7 @@ MainWindow::~MainWindow()
 {
   qApp->removeEventFilter(this);
   m_map->setWanted(false);
+  m_remote.close();
   m_osc->stop();
   m_audio->stop();
 }
@@ -244,6 +263,7 @@ QFrame* separator()
 void MainWindow::build()
 {
   auto* file = menuBar()->addMenu(tr("File"));
+  m_file_menu = file->menuAction();
   file->addAction(tr("New project"), QKeySequence::New, this, &MainWindow::newProject);
   file->addAction(tr("Open project…"), QKeySequence::Open, this, &MainWindow::openProject);
   file->addAction(tr("Save project"), QKeySequence::Save, this, [this] { saveProject(false); });
@@ -252,7 +272,11 @@ void MainWindow::build()
   file->addAction(tr("Open sound file…"), this, &MainWindow::chooseFile);
   file->addAction(tr("Open folder of sounds…"), this, &MainWindow::chooseFolder);
   auto* audio = menuBar()->addMenu(tr("Audio"));
-  audio->addAction(tr("Audio and MIDI settings…"), this, &MainWindow::audioSettings);
+  m_audio_settings_action = audio->addAction(tr("Audio and MIDI settings…"), this, &MainWindow::audioSettings);
+  auto* engine = menuBar()->addMenu(tr("Engine"));
+  m_connect_bela = engine->addAction(tr("Connect to Bela…"), this, &MainWindow::connectBela);
+  m_use_local = engine->addAction(tr("Use local engine"), this, [this] { setBelaMode(false); });
+  m_use_local->setEnabled(false);
 
   auto* central = new QWidget;
   auto* root = new QVBoxLayout(central);
@@ -528,7 +552,7 @@ void MainWindow::build()
   trig->setObjectName("trigger");
   trig->setFixedSize(92, 46);
   trig->setToolTip(tr("Plays one grain each time it is pressed"));
-  connect(trig, &QPushButton::pressed, this, [this] { m_host.trigger(); });
+  connect(trig, &QPushButton::pressed, this, &MainWindow::trigger);
   m_trigger = trig;
   m_keys = new KeyboardStrip;
   m_keys->setToolTip(tr("Click, or use the computer's keys: A W S E D F T G Y H U J K"));
@@ -567,7 +591,7 @@ void MainWindow::build()
   connect(m_library_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(0, on); });
   connect(m_map_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(1, on); });
   auto* view = menuBar()->addMenu(tr("View"));
-  view->addAction(tr("Library of presets"), QKeySequence(Qt::CTRL | Qt::Key_P), this, [this] {
+  m_library_action = view->addAction(tr("Library of presets"), QKeySequence(Qt::CTRL | Qt::Key_P), this, [this] {
     setDrawerOpen(0, !m_library_chip->isChecked());
   });
   view->addAction(tr("MIDI mapping"), QKeySequence(Qt::CTRL | Qt::Key_M), this, [this] {
@@ -575,7 +599,7 @@ void MainWindow::build()
   });
 
   new QShortcut(Qt::Key_Space, this, [this] {
-    set(Continuous, m_host.get(Continuous) > 0.5 ? 0. : 1., From::Panel);
+    set(Continuous, value(Continuous) > 0.5 ? 0. : 1., From::Panel);
   });
 }
 
@@ -677,7 +701,7 @@ void MainWindow::declare()
     p->byDefault(def).animatable();
     p->bind(
         [this, id, kind = d.kind, keys]() -> pxs::core::Value {
-          const double v = m_host.get(id);
+          const double v = value(id);
           switch(kind)
           {
             case Kind::Bool: return pxs::core::Value(v > 0.5);
@@ -707,16 +731,17 @@ void MainWindow::declare()
     m_tree.add(path(d).toStdString(), std::move(p)).description = d.help;
   }
   m_tree.addAction("/krumb/play/trigger", "N", [this](const pxs::core::ValueList&) {
-    m_host.trigger();
+    trigger();
     return true;
   }, "Plays one grain");
   // /krumb/midi/note <note> <velocity>: velocity 0 is a note off
   m_tree.addAction("/krumb/midi/note", "ii", [this](const pxs::core::ValueList& a) {
-    if(a.size() < 2 || !a[0].number() || !a[1].number())
+    if(a.size() < 2)
       return false;
-    const int note = std::clamp(int(*a[0].number()), 0, 127), vel = std::clamp(int(*a[1].number()), 0, 127);
-    m_host.midi(vel > 0 ? 0x90 : 0x80, uint8_t(note), uint8_t(vel));
-    QMetaObject::invokeMethod(m_keys, [this, note, vel] { m_keys->setHeld(note, vel > 0); }, Qt::QueuedConnection);
+    const auto pitch = a[0].number(), velocity = a[1].number();
+    if(!pitch || !velocity || !std::isfinite(*pitch) || !std::isfinite(*velocity))
+      return false;
+    note(int(std::clamp(*pitch, 0., 127.)), int(std::clamp(*velocity, 0., 127.)));
     return true;
   }, "A MIDI note, as On MIDI says; velocity 0 releases it");
 }
@@ -729,17 +754,138 @@ void MainWindow::set(P id, double value, From from)
   value = std::clamp(value, d.min, d.max);
   if(d.kind != Kind::Float)
     value = std::round(value);
-  m_host.set(id, value);
-  if(from != From::Panel || id == Position || id == SampleStart || id == SampleEnd || id == Duration)
+  if(m_remote.active())
+  {
+    const bool sent = m_remote.set(id, value);
+    if(m_refresh[id])
+      m_refresh[id](m_remote.value(id));
+    if(!sent)
+      return;
+  }
+  else
+    m_host.set(id, value);
+  if(!m_remote.active() && (from != From::Panel || id == Position || id == SampleStart || id == SampleEnd || id == Duration))
     if(m_refresh[id])
       m_refresh[id](value);
   if(from != From::Osc)
     m_tree.changed(path(d).toStdString());
   if(id == WinMode || id == WinX || id == WinY)
-    m_window->set(int(m_host.get(WinMode)), m_host.get(WinX), m_host.get(WinY));
-  if(id == Source || id == FolderIndex)
+    m_window->set(int(this->value(WinMode)), this->value(WinX), this->value(WinY));
+  if(!m_remote.active() && (id == Source || id == FolderIndex))
     showSound();
   updateEnabled();
+}
+
+void MainWindow::connectBela()
+{
+  QSettings settings;
+  bool accepted = false;
+  const auto address = QInputDialog::getText(this, tr("Connect to Bela"),
+      tr("OSCQuery host or URL"), QLineEdit::Normal,
+      settings.value("bela/endpoint", "http://bela.local:9001").toString(), &accepted).trimmed();
+  if(!accepted || address.isEmpty())
+    return;
+  QUrl endpoint{address.contains("://") ? address : QStringLiteral("http://") + address};
+  if(endpoint.port() == -1)
+    endpoint.setPort(9001);
+  if(!endpoint.isValid() || endpoint.scheme() != "http" || endpoint.host().isEmpty()
+     || endpoint.port() <= 0 || !endpoint.userInfo().isEmpty()
+     || (!endpoint.path().isEmpty() && endpoint.path() != "/") || endpoint.hasQuery() || endpoint.hasFragment())
+  {
+    QMessageBox::warning(this, tr("Connect to Bela"), tr("Enter an OSCQuery URL such as http://bela.local:9001."));
+    return;
+  }
+  settings.setValue("bela/endpoint", endpoint.toString());
+  m_connect_bela->setEnabled(false);
+  m_use_local->setEnabled(true);
+  statusBar()->showMessage(tr("Connecting to %1…").arg(endpoint.host()));
+  m_remote.open(endpoint);
+}
+
+void MainWindow::setBelaMode(bool active)
+{
+  statusBar()->clearMessage();
+  if(active)
+  {
+    m_forward_midi.store(true);
+    for(int key = 0; key < 128; ++key)
+      m_host.midi(0x80, uint8_t(key), 0);
+    m_audio->stop();
+    if(m_drawer_tabs->currentIndex() == 0)
+      m_drawer->close();
+  }
+  else
+  {
+    const bool resume = m_remote.active();
+    m_remote.close();
+    m_forward_midi.store(false);
+    if(resume)
+      startAudio();
+  }
+  for(int key = 0; key < 128; ++key)
+    m_keys->setHeld(key, false);
+
+  m_connect_bela->setEnabled(!active);
+  m_use_local->setEnabled(active);
+  m_file_menu->setEnabled(!active);
+  m_audio_settings_action->setEnabled(!active);
+  m_library_action->setEnabled(!active);
+  m_library_chip->setEnabled(!active);
+  m_drawer_tabs->setTabEnabled(0, !active);
+  m_preset_button->setEnabled(!active);
+  m_wave->setVisible(!active);
+  m_meter->setVisible(!active);
+  m_voices->setVisible(!active);
+  setAcceptDrops(!active);
+  refreshSoundList();
+  syncRemote();
+  if(!active)
+    showSound();
+}
+
+void MainWindow::refreshSoundList()
+{
+  QSignalBlocker blocker(m_files);
+  m_files->clear();
+  if(m_remote.active())
+  {
+    for(int i = 0; i < m_remote.folderSize(); ++i)
+      m_files->addItem(tr("Sound %1").arg(i + 1));
+  }
+  else
+  {
+    for(const auto& sound : m_lib->folder)
+      m_files->addItem(QString::fromStdString(sound->name));
+  }
+  m_files->setCurrentIndex(int(value(FolderIndex)));
+}
+
+void MainWindow::syncRemote()
+{
+  if(m_remote.active())
+  {
+    m_status->setText(m_remote.online() ? tr("Bela remote") : tr("Bela remote · waiting for connection"));
+    if(m_files->count() != m_remote.folderSize())
+      refreshSoundList();
+  }
+  for(const auto& d : defs)
+    if(m_refresh[d.id])
+      m_refresh[d.id](value(d.id));
+  m_window->set(int(value(WinMode)), value(WinX), value(WinY));
+  updateEnabled();
+}
+
+double MainWindow::value(P id) const
+{
+  return m_remote.active() ? m_remote.value(id) : m_host.get(id);
+}
+
+void MainWindow::trigger()
+{
+  if(m_remote.active())
+    m_remote.trigger();
+  else
+    m_host.trigger();
 }
 
 // --------------------------------------------------------------- audio
@@ -747,18 +893,23 @@ void MainWindow::set(P id, double value, From from)
 // ones for a folder with one file, Time under Region, Quantize mode with no grid…
 void MainWindow::updateEnabled()
 {
-  const auto v = [&](P p) { return m_host.get(p); };
+  const auto v = [&](P p) { return value(p); };
   const auto on = [&](P p, bool enabled) {
+    enabled = enabled && (!m_remote.active() || m_remote.writable(p));
     if(m_widget[p])
       m_widget[p]->setEnabled(enabled);
     if(m_caption[p])
       m_caption[p]->setEnabled(enabled);
   };
+  for(const auto& def : defs)
+    if(!isDeviation(def.id))
+      on(def.id, true);
+  m_window->setEnabled(!m_remote.active() || m_remote.online());
   const bool folder = v(Source) > 0.5;
   on(FolderIndex, folder);
   on(SoundOrder, folder);
   on(ScanFolder, folder);
-  const bool sound = m_lib && (m_lib->file || !m_lib->folder.empty());
+  const bool sound = m_remote.active() || (m_lib && (m_lib->file || !m_lib->folder.empty()));
   on(SrcChannels, sound);
   on(ChannelOffset, sound);
 
@@ -828,8 +979,16 @@ void MainWindow::onMidiEvent(const InteractionEvent& e)
   if(m_map->claims(e)) // a pad that is mapped to a control is that control's, not a note
     return;
   const int key = e.number, vel = int(std::lround(e.value * 127.));
-  m_host.midi(vel > 0 ? 0x90 : 0x80, uint8_t(key), uint8_t(vel)); // at once, from this thread; the key lights when the window gets to it
-  QMetaObject::invokeMethod(m_keys, [this, key, vel] { m_keys->setHeld(key, vel > 0); }, Qt::QueuedConnection);
+  if(m_forward_midi.load())
+    QMetaObject::invokeMethod(this, [this, key, vel] {
+      if(m_remote.active())
+        note(key, vel);
+    }, Qt::QueuedConnection);
+  else
+  {
+    m_host.midi(vel > 0 ? 0x90 : 0x80, uint8_t(key), uint8_t(vel));
+    QMetaObject::invokeMethod(m_keys, [this, key, vel] { m_keys->setHeld(key, vel > 0); }, Qt::QueuedConnection);
+  }
 }
 
 void MainWindow::audioSettings()
@@ -936,11 +1095,9 @@ void MainWindow::setLibrary(std::shared_ptr<Library> lib)
 {
   m_lib = lib;
   m_host.setLibrary(std::make_shared<Library>(*lib));
-  QSignalBlocker b(m_files);
-  m_files->clear();
-  for(const auto& s : lib->folder)
-    m_files->addItem(QString::fromStdString(s->name));
-  m_files->setCurrentIndex(int(m_host.get(FolderIndex)));
+  if(m_remote.active())
+    return;
+  refreshSoundList();
   statusBar()->showMessage(tr("Sounds ready"), 3000);
   showSound();
   updateEnabled();
@@ -979,6 +1136,8 @@ void MainWindow::dropEvent(QDropEvent* e)
 }
 void MainWindow::openPath(const QString& p)
 {
+  if(m_remote.active())
+    return;
   const QFileInfo fi(p);
   if(fi.isDir())
   {
@@ -993,7 +1152,10 @@ void MainWindow::openPath(const QString& p)
 
 void MainWindow::note(int n, int velocity)
 {
-  m_host.midi(velocity > 0 ? 0x90 : 0x80, uint8_t(n), uint8_t(velocity));
+  if(m_remote.active())
+    m_remote.note(n, velocity);
+  else
+    m_host.midi(velocity > 0 ? 0x90 : 0x80, uint8_t(n), uint8_t(velocity));
   m_keys->setHeld(n, velocity > 0);
 }
 

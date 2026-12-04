@@ -44,6 +44,10 @@ Host::Host()
     m_values[i].store(float(defs[i].def));
   m_applied.fill(std::nanf(""));
   g = std::make_unique<Granola::Granola>();
+  m_midi_in.reserve(4096);
+  m_midi_now.reserve(4096);
+  m_midi_rt.reserve(4096);
+  g->inputs.midi.midi_messages.reserve(8192);
   setOutputs(2);
   g->outputs.audio.request_channels = [this](int n) { setOutputs(n); };
   g->send_message = [this](Granola::Granola::processor_to_ui m) {
@@ -65,11 +69,14 @@ Host::Host()
   configure(48000);
 }
 
-Host::~Host() = default;
-
-void Host::setOutputs(int n)
+Host::~Host()
 {
-  n = std::clamp(n, 1, 1024);
+  // Release grain pins while the sound libraries still exist.
+  g.reset();
+}
+
+void Host::reserveOutputs(int n)
+{
   if(n > int(m_out.size()))
   {
     m_out.resize(n, std::vector<double>(block));
@@ -77,17 +84,26 @@ void Host::setOutputs(int n)
     for(auto& c : m_out)
       m_out_ptrs.push_back(c.data());
   }
+}
+
+void Host::setOutputs(int n)
+{
+  n = std::clamp(n, 1, 1024);
+  reserveOutputs(n);
   g->outputs.audio.samples = m_out_ptrs.data();
   g->outputs.audio.channels = n;
   m_outputs.store(n, std::memory_order_relaxed);
 }
 
-void Host::configure(double rate)
+void Host::configure(double rate, int outputCapacity)
 {
+  reserveOutputs(std::clamp(outputCapacity, 0, 1024));
+  g->outputs.audio.samples = m_out_ptrs.data();
   m_rate = rate;
   applyParams();
   g->inputs.num_voices.update(*g);
   g->prepare({.rate = rate, .frames = block});
+  takeLibrary();
 }
 
 void Host::midi(uint8_t status, uint8_t d1, uint8_t d2)
@@ -95,6 +111,12 @@ void Host::midi(uint8_t status, uint8_t d1, uint8_t d2)
   std::lock_guard lock{m_midi_lock};
   if(m_midi_in.size() < 4096)
     m_midi_in.push_back({status, d1, d2});
+}
+
+void Host::midiRealtime(uint8_t status, uint8_t d1, uint8_t d2) noexcept
+{
+  if(m_midi_rt.size() < 4096)
+    m_midi_rt.push_back({status, d1, d2});
 }
 
 void Host::setLibrary(std::shared_ptr<Library> lib)
@@ -242,6 +264,9 @@ void Host::render(float* out, int frames, int channels) noexcept
     for(const auto& m : m_midi_now)
       bus.push_back(libremidi::message{{m[0], m[1], m[2]}, 0});
     m_midi_now.clear();
+    for(const auto& m : m_midi_rt)
+      bus.push_back(libremidi::message{{m[0], m[1], m[2]}, 0});
+    m_midi_rt.clear();
     g->inputs.trig.value = m_trigger.exchange(false, std::memory_order_relaxed);
 
     const double tempo = std::clamp(double(m_values[Tempo].load(std::memory_order_relaxed)), 20., 300.);
