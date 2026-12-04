@@ -89,8 +89,12 @@ bool AudioOutput::start(const AudioSettings& s)
       return false;
     }
   }
+  if(!m_host.configure(f.sampleRate(), 0, f.channelCount()))
+  {
+    m_error = tr("The effects chain is too large for %1 output channels. Reduce the output count or remove an effect.").arg(f.channelCount());
+    return false;
+  }
   m_format = f;
-  m_host.configure(f.sampleRate());
   m_sink = std::make_unique<QAudioSink>(device, m_format);
   const int buffer_frames = std::max(256, f.sampleRate() * s.bufferMs / 1000);
   m_sink->setBufferSize(buffer_frames * f.bytesPerFrame());
@@ -506,11 +510,17 @@ void SoundLoader::decode(
     }
   });
   connect(decoder, QOverload<QAudioDecoder::Error>::of(&QAudioDecoder::error), this,
-      [this, decoder, sound, finished, done](QAudioDecoder::Error) {
+      [this, decoder, sound, finished, done, rate](QAudioDecoder::Error) {
         if(std::exchange(*finished, true))
           return;
-        emit failed(decoder->errorString());
         decoder->deleteLater();
+        if(auto capture = readCaptureWave(QString::fromStdString(sound->path)))
+        {
+          capture->name = sound->name;
+          done(soundAtRate(capture, int(rate)));
+          return;
+        }
+        emit failed(decoder->errorString());
         done(nullptr);
       });
   decoder->start();
@@ -520,14 +530,18 @@ void SoundLoader::loadFile(const QString& path, double rate, bool select)
 {
   const auto request = ++m_file_request;
   decode(path, rate, [this, request, select](std::shared_ptr<Sound> s) {
-    if(s && request == m_file_request)
-      emit fileLoaded(std::move(s), select);
+    if(request == m_file_request)
+    {
+      if(s)
+        emit fileLoaded(std::move(s), select);
+      else
+        emit fileFailed();
+    }
   });
 }
 
 void SoundLoader::loadFolder(const QString& dir, double rate, bool select)
 {
-  const auto request = ++m_folder_request;
   QStringList filters;
   for(const auto& e : extensions())
     filters << "*." + e;
@@ -535,28 +549,47 @@ void SoundLoader::loadFolder(const QString& dir, double rate, bool select)
   QCollator collator;
   collator.setNumericMode(true);
   std::sort(files.begin(), files.end(), collator);
+  const QDir folder(dir);
+  for(auto& file : files)
+    file = folder.absoluteFilePath(file);
+  loadPaths(dir, std::move(files), rate, select);
+}
 
+void SoundLoader::loadPaths(const QString& dir, QStringList paths, double rate, bool select)
+{
+  const auto request = ++m_folder_request;
   struct State
   {
-    QStringList files;
+    QStringList files, unavailable;
     int at{0};
     std::vector<std::shared_ptr<Sound>> sounds;
   };
   auto state = std::make_shared<State>();
-  state->files = files;
+  state->files = std::move(paths);
   auto step = std::make_shared<std::function<void()>>();
   *step = [this, dir, rate, state, request, select, weak = std::weak_ptr(step)] {
     if(request != m_folder_request)
       return;
     if(state->at >= state->files.size())
     {
-      emit folderLoaded(dir, std::move(state->sounds), select);
+      emit folderLoaded(dir, std::move(state->sounds), std::move(state->files),
+                        std::move(state->unavailable), select);
       return;
     }
-    const QString name = state->files[state->at++];
-    decode(QDir(dir).filePath(name), rate, [state, step = weak.lock()](std::shared_ptr<Sound> s) {
+    while(state->at < state->files.size() && !QFileInfo(state->files[state->at]).isFile())
+      state->unavailable << state->files[state->at++];
+    if(state->at == state->files.size())
+    {
+      if(const auto resume = weak.lock())
+        (*resume)();
+      return;
+    }
+    const QString path = state->files[state->at++];
+    decode(path, rate, [state, path, step = weak.lock()](std::shared_ptr<Sound> s) {
       if(s)
         state->sounds.push_back(std::move(s));
+      else
+        state->unavailable << path;
       (*step)();
     });
   };

@@ -159,16 +159,19 @@ void Host::setOutputs(int n)
   m_outputs.store(n, std::memory_order_relaxed);
 }
 
-void Host::configure(double rate, int outputCapacity)
+bool Host::configure(double rate, int outputCapacity, int deviceChannels)
 {
+  if(!m_effects.prepare(int(rate), deviceChannels))
+    return false;
+  m_device_channels = deviceChannels;
   reserveOutputs(std::clamp(outputCapacity, 0, 1024));
   g->outputs.audio.samples = m_out_ptrs.data();
   m_rate = rate;
-  m_effects.prepare(int(rate));
   applyParams();
   g->inputs.num_voices.update(*g);
   g->prepare({.rate = rate, .frames = block});
   takeLibrary();
+  return true;
 }
 
 void Host::midi(uint8_t status, uint8_t d1, uint8_t d2)

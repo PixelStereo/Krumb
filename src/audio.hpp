@@ -107,11 +107,14 @@ public:
   void loadFile(const QString& path, double rate, bool select = true);
   //! Every sound of a folder, in natural order
   void loadFolder(const QString& dir, double rate, bool select = true);
+  void loadPaths(const QString& folder, QStringList paths, double rate, bool select);
   void invalidate() { ++m_file_request; ++m_folder_request; }
   static QStringList extensions();
 signals:
   void fileLoaded(std::shared_ptr<Sound> sound, bool select);
-  void folderLoaded(QString dir, std::vector<std::shared_ptr<Sound>> sounds, bool select);
+  void fileFailed();
+  void folderLoaded(QString dir, std::vector<std::shared_ptr<Sound>> sounds,
+                    QStringList paths, QStringList unavailable, bool select);
   void failed(QString message);
 
 private:

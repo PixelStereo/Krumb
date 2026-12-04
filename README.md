@@ -34,8 +34,14 @@ The footer shows all 128 MIDI notes and a peak meter for each output. Turn compu
 
 ### Output effects
 
-Open **FX** to build a stereo chain on outputs **1–2**. The 13 built-in Faust effects come from NyxMap and include filters, EQ, delay, Freeverb, distortion, compressor, noise gate, chorus, flanger, tremolo and stereo width. Reorder effects, bypass them individually and adjust their wet mix. The chain is saved in the project.
+Open **Effects** (⌘E on macOS) to build a chain for all outputs. Each stereo pair has its own effect state. An unpaired last output is processed in mono. The 13 built-in effects come from NyxMap through [pxs-faust](https://github.com/PixelStereo/pxs-faust) and include filters, EQ, delay, Freeverb, distortion, compressor, noise gate, chorus, flanger, tremolo and stereo width. Reorder effects, bypass them individually and adjust their wet mix. The chain is saved in the project.
 
+
+### Projects and media
+
+On macOS, Finder presents a `.krumb` package as one project document. It contains the project settings and its audio. If a sound has moved, use **File → Relink Missing Media…** to locate the file, the folder, or individual folder entries. **File → Collect Files…** saves a project copy with its sounds and frozen capture inside.
+
+In the preset library, choose **All** or a top-level scope. **All** includes MIDI mappings and the effects chain.
 
 ## Where the code comes from
 

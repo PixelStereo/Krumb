@@ -226,7 +226,8 @@ void configure(BelaContext* context)
   const auto hasSample = bool(library->file);
   const auto folderSize = library->folder.size();
   engine->setLibrary(std::move(library));
-  engine->configure(context->audioSampleRate, maxOutputs);
+  if(!engine->configure(context->audioSampleRate, maxOutputs, context->audioOutChannels))
+    throw std::runtime_error("the effects chain is too large for the Bela output count");
 
   std::unique_ptr<bela::Osc> network;
   if(oscPort)

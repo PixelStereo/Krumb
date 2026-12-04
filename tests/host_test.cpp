@@ -170,19 +170,19 @@ int main()
   }
 
   {
-    fx::Chain effects;
-    for(const auto& model : fx::models)
+    pxs::faust::Chain effects;
+    for(const auto& model : pxs::faust::models)
     {
-      auto effect = fx::Effect::create(model.key, 48000);
+      auto effect = pxs::faust::Effect::create(model.key, 48000);
       CHECK(effect && !effect->controls().empty(), "a NyxMap effect is unavailable");
       effects.replace({effect});
-      effects.prepare(44100);
+      CHECK(effects.prepare(44100, 3), "effects did not prepare for all channels");
       float audio[] = {0.25f, -0.5f, 0.125f, -0.25f, 0.5f, 0.375f};
       effects.process(audio, 2, 3);
       CHECK(std::isfinite(audio[0]) && std::isfinite(audio[1]), "a NyxMap effect produced non-finite audio");
-      CHECK(audio[2] == 0.125f && audio[5] == 0.375f, "a stereo effect changed another output");
+      CHECK(std::isfinite(audio[2]) && std::isfinite(audio[5]), "odd output did not stay finite");
     }
-    auto width = fx::Effect::create("width", 48000);
+    auto width = pxs::faust::Effect::create("width", 48000);
     width->setValue(0, 0.f);
     effects.replace({width});
     float stereo[128]{};

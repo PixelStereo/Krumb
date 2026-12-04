@@ -1,41 +1,39 @@
 #pragma once
 
-#include "fx/effects.hpp"
+#include <pxs/EffectsView.h>
+#include <pxs/faust/Effects.h>
 
 #include <QJsonObject>
-#include <QWidget>
-
-class QCheckBox;
-class QFormLayout;
-class QListWidget;
-class QPushButton;
-class QScrollArea;
 
 namespace app
 {
 class Host;
 
-class FxPanel final : public QWidget
+class FxPanel final : public QWidget, private pxs::EffectsHost
 {
 public:
   explicit FxPanel(Host& host, QWidget* parent = nullptr);
 
   QJsonObject state() const;
   void restore(const QJsonObject& state);
+  void refresh();
+  bool supportsOutputCount(int count) const;
 
 private:
-  void publish(int selected);
-  void showControls();
-  void moveEffect(int delta);
+  bool effectsEnabled() const override { return m_enabled; }
+  void setEffectsEnabled(bool enabled) override;
+  int effectCount() const override { return int(m_effects.size()); }
+  pxs::EffectEditor effect(int row) const override;
+  std::vector<std::pair<QString, QString>> effectCatalog() const override;
+  bool addEffect(const QString& key) override;
+  void removeEffect(int row) override;
+  void moveEffect(int row, int target) override;
+  void setEffectEnabled(int row, bool enabled) override;
+  void setEffectValue(int row, int field, double value) override;
 
   Host& m_host;
-  fx::Chain::List m_effects;
-  QCheckBox* m_enabled{};
-  QListWidget* m_list{};
-  QPushButton* m_add{};
-  QPushButton* m_remove{};
-  QPushButton* m_up{};
-  QPushButton* m_down{};
-  QScrollArea* m_scroll{};
+  pxs::faust::Chain::List m_effects;
+  pxs::EffectsView* m_view{};
+  bool m_enabled{true};
 };
 }

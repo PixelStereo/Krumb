@@ -7,11 +7,50 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QFileOpenEvent>
 #include <QTimer>
+#include <QPointer>
+#include <utility>
+
+namespace
+{
+class KrumbApplication final : public QApplication
+{
+public:
+  using QApplication::QApplication;
+
+  void setWindow(app::MainWindow& window)
+  {
+    m_window = &window;
+    if(!m_pending.isEmpty())
+      m_window->openPath(std::exchange(m_pending, {}));
+  }
+
+protected:
+  bool event(QEvent* event) override
+  {
+    if(event->type() != QEvent::FileOpen)
+      return QApplication::event(event);
+    const auto path = static_cast<QFileOpenEvent*>(event)->file();
+    if(!path.isEmpty())
+    {
+      if(m_window)
+        m_window->openPath(path);
+      else
+        m_pending = path;
+    }
+    return true;
+  }
+
+private:
+  QPointer<app::MainWindow> m_window;
+  QString m_pending;
+};
+}
 
 int main(int argc, char** argv)
 {
-  QApplication a(argc, argv);
+  KrumbApplication a(argc, argv);
   a.setApplicationName("Krumb");
   a.setApplicationVersion(KRUMB_VERSION);
   a.setApplicationDisplayName(KRUMB_NAME);
@@ -42,6 +81,7 @@ int main(int argc, char** argv)
   }
   w.setFixedSize(at.expandedTo(w.minimumSizeHint()));
   w.show();
+  a.setWindow(w);
   if(!parser.positionalArguments().isEmpty())
     w.openPath(parser.positionalArguments().first());
   if(parser.isSet(dock))

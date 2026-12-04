@@ -31,7 +31,7 @@ chemin de l'installation peuvent varier selon votre configuration.
 
 ```sh
 cd /root/Bela
-make PROJECT=KrumbBela COMPILER=gcc 'CPPFLAGS=-std=c++20 -pthread -Iprojects/KrumbBela/src -Iprojects/KrumbBela/src/compat -Iprojects/KrumbBela/src/granola -Iprojects/KrumbBela/src/fx -Iprojects/KrumbBela/pxs-core/include -Iprojects/KrumbBela/pxs-core/third_party' LDLIBS=-lsndfile run
+make PROJECT=KrumbBela COMPILER=gcc 'CPPFLAGS=-std=c++20 -pthread -Iprojects/KrumbBela/src -Iprojects/KrumbBela/src/compat -Iprojects/KrumbBela/src/granola -Iprojects/KrumbBela/src/pxs-faust/src -Iprojects/KrumbBela/src/pxs-faust/include -Iprojects/KrumbBela/pxs-core/include -Iprojects/KrumbBela/pxs-core/third_party' LDLIBS=-lsndfile run
 ```
 
 ## Bruit et entrée audio

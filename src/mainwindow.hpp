@@ -38,7 +38,7 @@ namespace app
 {
 class FxPanel;
 
-class MainWindow : public QMainWindow
+class MainWindow : public QMainWindow, private pxs::presetview::PresetHost
 {
   Q_OBJECT
 public:
@@ -62,6 +62,7 @@ protected:
 private:
   enum class From { Panel, Osc, Project, Mapping };
   void build();
+  std::vector<std::pair<QString, QString>> scopes() const override;
   void declare();
   void set(P id, double value, From from);
   void connectBela();
@@ -101,8 +102,11 @@ private:
 
   void newProject();
   void openProject();
-  bool saveProject(bool ask);
+  bool saveProject(bool ask, bool collect = false);
   void readProject(const QString& dir);
+  void relinkMissing();
+  void updateMediaStatus();
+  bool hasMissingMedia() const;
   void setProjectPath(const QString& dir);
   void note(int n, int velocity); // velocity 0: off; this thread
 
@@ -111,6 +115,7 @@ private:
   QAction* m_connect_bela{};
   QAction* m_use_local{};
   QAction* m_file_menu{};
+  QAction* m_relink_media{};
   QAction* m_audio_settings_action{};
   QAction* m_library_action{};
   Host m_host;
@@ -139,6 +144,9 @@ private:
   std::unique_ptr<pxs::OscService> m_osc;
   std::shared_ptr<Library> m_lib = std::make_shared<Library>();
   QString m_project;
+  QString m_missing_file, m_missing_folder, m_missing_capture;
+  QStringList m_folder_paths, m_unavailable_folder_paths;
+  bool m_file_loading{}, m_folder_loading{};
 
   WaveformView* m_wave{};
   WindowView* m_window{};

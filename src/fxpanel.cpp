@@ -1,21 +1,9 @@
 #include "fxpanel.hpp"
 #include "host.hpp"
 
-#include <QCheckBox>
-#include <QDoubleSpinBox>
-#include <QFormLayout>
-#include <QHBoxLayout>
 #include <QJsonArray>
-#include <QLabel>
-#include <QListWidget>
-#include <QMenu>
-#include <QPushButton>
-#include <QScrollArea>
-#include <QSignalBlocker>
+#include <QMessageBox>
 #include <QVBoxLayout>
-
-#include <algorithm>
-#include <cmath>
 
 namespace app
 {
@@ -30,131 +18,131 @@ QString text(std::string_view value)
 FxPanel::FxPanel(Host& host, QWidget* parent) : QWidget(parent), m_host(host)
 {
   auto* layout = new QVBoxLayout(this);
-  layout->setContentsMargins(8, 8, 8, 8);
+  layout->setContentsMargins(0, 0, 0, 0);
+  m_view = new pxs::EffectsView(*this, this);
+  layout->addWidget(m_view);
+}
 
-  auto* header = new QHBoxLayout;
-  m_enabled = new QCheckBox(tr("Enable effects"));
-  m_enabled->setChecked(true);
-  connect(m_enabled, &QCheckBox::toggled, this, [this](bool on) { m_host.effects().setEnabled(on); });
-  auto* outputs = new QLabel(tr("Outputs 1–2"));
-  outputs->setObjectName("caption");
-  header->addWidget(m_enabled, 1);
-  header->addWidget(outputs);
-  layout->addLayout(header);
+void FxPanel::refresh()
+{
+  m_view->refresh();
+}
 
-  m_list = new QListWidget;
-  m_list->setMaximumHeight(150);
-  connect(m_list, &QListWidget::currentRowChanged, this, [this] { showControls(); });
-  connect(m_list, &QListWidget::itemChanged, this, [this](QListWidgetItem* item) {
-    const int row = m_list->row(item);
-    if(row >= 0 && row < int(m_effects.size()))
-      m_effects[std::size_t(row)]->setEnabled(item->checkState() == Qt::Checked);
-  });
-  layout->addWidget(m_list);
+bool FxPanel::supportsOutputCount(int count) const
+{
+  using namespace pxs::faust;
+  return Chain::memoryFor(m_effects, count) <= Chain::memoryBudget;
+}
 
-  auto* actions = new QHBoxLayout;
-  m_add = new QPushButton(tr("Add effect…"));
-  auto* menu = new QMenu(m_add);
-  for(const auto& model : fx::models)
-    menu->addAction(text(model.name), this, [this, key = model.key] {
-      if(m_effects.size() >= fx::Chain::maxEffects)
-        return;
-      if(auto effect = fx::Effect::create(key, int(m_host.rate())))
+void FxPanel::setEffectsEnabled(bool enabled)
+{
+  m_enabled = enabled;
+  m_host.effects().setEnabled(enabled);
+}
+
+std::vector<std::pair<QString, QString>> FxPanel::effectCatalog() const
+{
+  std::vector<std::pair<QString, QString>> catalog;
+  for(const auto& model : pxs::faust::models)
+    catalog.emplace_back(text(model.key), text(model.name));
+  return catalog;
+}
+
+pxs::EffectEditor FxPanel::effect(int row) const
+{
+  const auto effect = m_effects[std::size_t(row)];
+  pxs::EffectEditor editor;
+  editor.name = text(effect->model().name);
+  editor.enabled = effect->enabled();
+  editor.fields.push_back({tr("Wet"), tr(" %"), 0., 100., effect->wet() * 100., 1.});
+  int cutoff = -1, resonance = -1;
+  for(std::size_t i = 0; i < effect->controls().size(); ++i)
+  {
+    const auto& control = effect->controls()[i];
+    auto name = text(control.name);
+    QString suffix;
+    if(name == "cutoff" || name.endsWith("_Hz", Qt::CaseInsensitive))
+      suffix = tr(" Hz");
+    else if(name.endsWith("_dB", Qt::CaseInsensitive))
+      suffix = tr(" dB");
+    else if(name.endsWith("_ms", Qt::CaseInsensitive))
+      suffix = tr(" ms");
+    if(name.endsWith("_Hz", Qt::CaseInsensitive) || name.endsWith("_dB", Qt::CaseInsensitive)
+       || name.endsWith("_ms", Qt::CaseInsensitive))
+      name.chop(3);
+    name.replace('_', ' ');
+    if(!name.isEmpty())
+      name[0] = name[0].toUpper();
+    if(control.name == "cutoff") cutoff = int(i) + 1;
+    if(control.name == "resonance") resonance = int(i) + 1;
+    editor.fields.push_back({name, suffix, control.minimum, control.maximum, effect->value(i), control.step});
+  }
+  const int rate = int(m_host.rate());
+  if(effect->model().plot != pxs::faust::Plot::None)
+  {
+    editor.maximumHz = effect->responseMaximumHz(rate);
+    editor.response = [effect, rate] { return effect->frequencyResponse(rate); };
+    if(cutoff >= 0 && resonance >= 0)
+      editor.handles.push_back({cutoff, resonance, 0., true});
+    else if(effect->model().plot == pxs::faust::Plot::Equalizer)
+    {
+      for(std::size_t i = 0; i < effect->controls().size(); ++i)
       {
-        m_effects.push_back(std::move(effect));
-        publish(int(m_effects.size()) - 1);
+        const auto key = effect->controls()[i].name;
+        const double frequency = key == "bass_dB" ? 200. : key == "mid_dB" ? 1000.
+                                 : std::min(5000., rate * .4);
+        editor.handles.push_back({-1, int(i) + 1, frequency, false});
       }
-    });
-  m_add->setMenu(menu);
-  m_remove = new QPushButton(tr("Remove"));
-  connect(m_remove, &QPushButton::clicked, this, [this] {
-    const int row = m_list->currentRow();
-    if(row >= 0 && row < int(m_effects.size()))
-    {
-      m_effects.erase(m_effects.begin() + row);
-      publish(std::min(row, int(m_effects.size()) - 1));
     }
-  });
-  m_up = new QPushButton(QStringLiteral("↑"));
-  m_up->setAccessibleName(tr("Move effect up"));
-  connect(m_up, &QPushButton::clicked, this, [this] { moveEffect(-1); });
-  m_down = new QPushButton(QStringLiteral("↓"));
-  m_down->setAccessibleName(tr("Move effect down"));
-  connect(m_down, &QPushButton::clicked, this, [this] { moveEffect(1); });
-  actions->addWidget(m_add, 1);
-  actions->addWidget(m_remove);
-  actions->addWidget(m_up);
-  actions->addWidget(m_down);
-  layout->addLayout(actions);
-
-  m_scroll = new QScrollArea;
-  m_scroll->setWidgetResizable(true);
-  m_scroll->setFrameShape(QFrame::NoFrame);
-  layout->addWidget(m_scroll, 1);
-  showControls();
+  }
+  return editor;
 }
 
-void FxPanel::moveEffect(int delta)
+bool FxPanel::addEffect(const QString& key)
 {
-  const int row = m_list->currentRow();
-  const int target = row + delta;
-  if(row < 0 || target < 0 || target >= int(m_effects.size()))
-    return;
-  std::swap(m_effects[std::size_t(row)], m_effects[std::size_t(target)]);
-  publish(target);
-}
-
-void FxPanel::publish(int selected)
-{
+  using namespace pxs::faust;
+  if(m_effects.size() >= Chain::maxEffects)
+    return false;
+  const auto model = key.toStdString();
+  const int channels = m_host.deviceChannels();
+  if(Chain::memoryFor(m_effects, channels) + Effect::memoryFor(model, channels) > Chain::memoryBudget)
+  {
+    QMessageBox::information(this, tr("Effects"),
+        tr("This effect would exceed the memory available to the chain at the current output count."));
+    return false;
+  }
+  auto effect = Effect::create(model, int(m_host.rate()), channels);
+  if(!effect)
+    return false;
+  m_effects.push_back(std::move(effect));
   m_host.effects().replace(m_effects);
-  const QSignalBlocker blocker(m_list);
-  m_list->clear();
-  for(const auto& effect : m_effects)
-  {
-    auto* item = new QListWidgetItem(text(effect->model().name), m_list);
-    item->setCheckState(effect->enabled() ? Qt::Checked : Qt::Unchecked);
-  }
-  m_list->setCurrentRow(selected);
-  showControls();
+  return true;
 }
 
-void FxPanel::showControls()
+void FxPanel::removeEffect(int row)
 {
-  const int row = m_list->currentRow();
-  const bool selected = row >= 0 && row < int(m_effects.size());
-  m_add->setEnabled(m_effects.size() < fx::Chain::maxEffects);
-  m_remove->setEnabled(selected);
-  m_up->setEnabled(selected && row > 0);
-  m_down->setEnabled(selected && row + 1 < int(m_effects.size()));
-  auto* contents = new QWidget;
-  auto* form = new QFormLayout(contents);
-  if(selected)
-  {
-    const auto effect = m_effects[std::size_t(row)];
-    auto* wet = new QDoubleSpinBox;
-    wet->setRange(0, 100);
-    wet->setDecimals(0);
-    wet->setSuffix(tr(" %"));
-    wet->setValue(effect->wet() * 100.);
-    wet->setKeyboardTracking(false);
-    connect(wet, &QDoubleSpinBox::valueChanged, this, [effect](double value) { effect->setWet(float(value / 100.)); });
-    form->addRow(tr("Wet"), wet);
-    const auto& controls = effect->controls();
-    for(std::size_t i = 0; i < controls.size(); ++i)
-    {
-      const auto& control = controls[i];
-      auto* field = new QDoubleSpinBox;
-      const double step = control.step > 0.f ? control.step : 0.01;
-      field->setDecimals(std::clamp(int(std::ceil(-std::log10(step) - 1e-5)), 0, 5));
-      field->setRange(control.minimum, control.maximum);
-      field->setSingleStep(step);
-      field->setValue(effect->value(i));
-      field->setKeyboardTracking(false);
-      connect(field, &QDoubleSpinBox::valueChanged, this, [effect, i](double value) { effect->setValue(i, float(value)); });
-      form->addRow(text(control.name), field);
-    }
-  }
-  m_scroll->setWidget(contents);
+  m_effects.erase(m_effects.begin() + row);
+  m_host.effects().replace(m_effects);
+}
+
+void FxPanel::moveEffect(int row, int target)
+{
+  std::swap(m_effects[std::size_t(row)], m_effects[std::size_t(target)]);
+  m_host.effects().replace(m_effects);
+}
+
+void FxPanel::setEffectEnabled(int row, bool enabled)
+{
+  m_effects[std::size_t(row)]->setEnabled(enabled);
+}
+
+void FxPanel::setEffectValue(int row, int field, double value)
+{
+  auto& effect = *m_effects[std::size_t(row)];
+  if(field == 0)
+    effect.setWet(float(value / 100.));
+  else
+    effect.setValue(std::size_t(field - 1), float(value));
 }
 
 QJsonObject FxPanel::state() const
@@ -168,18 +156,29 @@ QJsonObject FxPanel::state() const
     effects.append(QJsonObject{{"kind", text(effect->model().key)}, {"enabled", effect->enabled()},
                                {"wet", double(effect->wet())}, {"values", values}});
   }
-  return {{"enabled", m_enabled->isChecked()}, {"effects", effects}};
+  return {{"enabled", m_enabled}, {"effects", effects}};
 }
 
 void FxPanel::restore(const QJsonObject& state)
 {
-  fx::Chain::List effects;
+  using namespace pxs::faust;
+  Chain::List effects;
+  const int channels = m_host.deviceChannels();
+  std::size_t bytes{};
   for(const auto& entry : state.value("effects").toArray())
   {
-    if(effects.size() == fx::Chain::maxEffects)
+    if(effects.size() == Chain::maxEffects)
       break;
     const auto data = entry.toObject();
-    auto effect = fx::Effect::create(data.value("kind").toString().toStdString(), int(m_host.rate()));
+    const auto kind = data.value("kind").toString().toStdString();
+    bytes += Effect::memoryFor(kind, channels);
+    if(bytes > Chain::memoryBudget)
+    {
+      QMessageBox::warning(this, tr("Effects"),
+          tr("The saved effects chain is too large for the current number of outputs. Reduce the output count and reopen the project."));
+      return;
+    }
+    auto effect = Effect::create(kind, int(m_host.rate()), channels);
     if(!effect)
       continue;
     effect->setEnabled(data.value("enabled").toBool(true));
@@ -190,9 +189,8 @@ void FxPanel::restore(const QJsonObject& state)
     effects.push_back(std::move(effect));
   }
   m_effects = std::move(effects);
-  const bool enabled = state.value("enabled").toBool(true);
-  m_enabled->setChecked(enabled);
-  m_host.effects().setEnabled(enabled);
-  publish(m_effects.empty() ? -1 : 0);
+  setEffectsEnabled(state.value("enabled").toBool(true));
+  m_host.effects().replace(m_effects);
+  m_view->refresh(0);
 }
 }

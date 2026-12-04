@@ -14,6 +14,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QSettings>
+#include <QSet>
 #include <QFileInfo>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -94,7 +95,7 @@ pxs::core::tree::Preset migratePreset(pxs::core::tree::Preset preset)
       }
     }
   };
-  preset.scope = address(preset.scope);
+  preset.scope = preset.scope.empty() ? "/" : address(preset.scope);
   migrate(preset.values);
   migrate(preset.times);
   migrate(preset.delays);
@@ -174,7 +175,14 @@ MainWindow::MainWindow()
     finishCapture();
     statusBar()->showMessage(tr("Recording limit reached. The captured take is ready."), 8000);
   });
+  connect(&m_loader, &SoundLoader::fileFailed, this, [this] {
+    m_file_loading = false;
+    updateMediaStatus();
+  });
   connect(&m_loader, &SoundLoader::fileLoaded, this, [this](std::shared_ptr<Sound> s, bool select) {
+    m_file_loading = false;
+    m_missing_file.clear();
+    updateMediaStatus();
     auto lib = std::make_shared<Library>(*m_lib);
     lib->file = std::move(s);
     setLibrary(lib);
@@ -182,7 +190,14 @@ MainWindow::MainWindow()
       set(Source, FileSource, From::Project);
   });
   connect(&m_loader, &SoundLoader::folderLoaded, this,
-      [this](QString dir, std::vector<std::shared_ptr<Sound>> sounds, bool select) {
+      [this](QString dir, std::vector<std::shared_ptr<Sound>> sounds,
+             QStringList paths, QStringList unavailable, bool select) {
+        m_folder_loading = false;
+        m_folder_paths = std::move(paths);
+        m_unavailable_folder_paths = std::move(unavailable);
+        if(!m_folder_paths.isEmpty() || QDir(dir).exists())
+          m_missing_folder.clear();
+        updateMediaStatus();
         auto lib = std::make_shared<Library>(*m_lib);
         lib->folderPath = dir.toStdString();
         lib->folder = std::move(sounds);
@@ -349,6 +364,9 @@ void MainWindow::build()
   file->addAction(tr("Open project…"), QKeySequence::Open, this, &MainWindow::openProject);
   file->addAction(tr("Save project"), QKeySequence::Save, this, [this] { saveProject(false); });
   file->addAction(tr("Save project as…"), QKeySequence::SaveAs, this, [this] { saveProject(true); });
+  file->addAction(tr("Collect Files…"), this, [this] { saveProject(true, true); });
+  m_relink_media = file->addAction(tr("Relink Missing Media…"), this, &MainWindow::relinkMissing);
+  m_relink_media->setEnabled(false);
   file->addSeparator();
   file->addAction(tr("Open sound file…"), this, &MainWindow::chooseFile);
   file->addAction(tr("Open folder of sounds…"), this, &MainWindow::chooseFolder);
@@ -458,7 +476,7 @@ void MainWindow::build()
   srow->addWidget(mark);
   srow->addWidget(separator());
 
-  m_presets = new pxs::presetview::PresetView(m_tree);
+  m_presets = new pxs::presetview::PresetView(m_tree, nullptr, this);
   if(auto* panes = m_presets->findChild<QSplitter*>(QString(), Qt::FindDirectChildrenOnly);
      panes && panes->count() == 2)
   {
@@ -551,6 +569,11 @@ void MainWindow::build()
   m_map_chip->setToolTip(tr("Show or hide the list of MIDI mappings, and their filters (Cmd M)"));
   srow->addWidget(m_library_chip);
   srow->addWidget(m_map_chip);
+  m_fx_chip = new QPushButton(tr("Effects"));
+  m_fx_chip->setCheckable(true);
+  m_fx_chip->setFixedHeight(field_h);
+  m_fx_chip->setToolTip(tr("Show the output effects (Cmd E)"));
+  srow->addWidget(m_fx_chip);
   root->addWidget(top);
   root->addWidget(m_wave, 1);
 
@@ -760,12 +783,7 @@ void MainWindow::build()
   level->setSpacing(2);
   level->addWidget(m_voices);
   level->addWidget(m_meter);
-  m_fx_chip = new QPushButton(tr("FX"));
-  m_fx_chip->setCheckable(true);
-  m_fx_chip->setFixedHeight(field_h);
-  m_fx_chip->setToolTip(tr("Show the stereo output effects"));
   bar->addWidget(trig);
-  bar->addWidget(m_fx_chip);
   bar->addWidget(m_keys, 1);
   bar->addWidget(separator());
   auto* outputMeters = new QWidget;
@@ -785,7 +803,7 @@ void MainWindow::build()
   m_drawer_tabs->addTab(m_presets, tr("Presets"));
   m_drawer_tabs->addTab(buildMidiPanel(), tr("MIDI mapping"));
   m_fx_panel = new FxPanel(m_host);
-  m_drawer_tabs->addTab(m_fx_panel, tr("FX"));
+  m_drawer_tabs->addTab(m_fx_panel, tr("Effects"));
   auto* close = new QToolButton;
   close->setText(QStringLiteral("×"));
   close->setAccessibleName(tr("Close drawer"));
@@ -801,6 +819,11 @@ void MainWindow::build()
   });
   view->addAction(tr("MIDI mapping"), QKeySequence(Qt::CTRL | Qt::Key_M), this, [this] {
     setDrawerOpen(1, !m_map_chip->isChecked());
+  });
+
+  view->addAction(tr("Effects"), QKeySequence(Qt::CTRL | Qt::Key_E), this, [this] {
+    if(!m_remote.active())
+      setDrawerOpen(2, !m_fx_chip->isChecked());
   });
 
   auto* keyboard = view->addAction(tr("Play notes with computer keyboard"));
@@ -894,6 +917,21 @@ void MainWindow::syncDrawerButtons()
   m_fx_chip->setChecked(tab == 2);
 }
 
+std::vector<std::pair<QString, QString>> MainWindow::scopes() const
+{
+  std::vector<std::pair<QString, QString>> result{{QStringLiteral("/"), tr("All")}};
+  for(const Def& def : defs)
+  {
+    const auto address = path(def);
+    const auto prefix = address.section('/', 0, 1);
+    if(std::none_of(result.begin(), result.end(), [&](const auto& scope) { return scope.first == prefix; }))
+      result.emplace_back(prefix, tr(def.section));
+  }
+  result.emplace_back(QStringLiteral("/mapping"), tr("Mapping"));
+  result.emplace_back(QStringLiteral("/effects"), tr("Effects"));
+  return result;
+}
+
 void MainWindow::declare()
 {
   using namespace pxs::core::tree;
@@ -948,6 +986,27 @@ void MainWindow::declare()
         });
     m_tree.add(path(d).toStdString(), std::move(p)).description = d.help;
   }
+  const auto addState = [this](const char* path, const char* name, auto read, auto restore) {
+    auto state = std::make_unique<pxs::core::tree::Parameter>(path, name, pxs::core::tree::Parameter::Type::Text);
+    state->bind(
+        [read] {
+          return pxs::core::Value(QJsonDocument(read()).toJson(QJsonDocument::Compact).toStdString());
+        },
+        [restore](const pxs::core::Value& value) {
+          if(const auto* raw = value.get<std::string>())
+          {
+            const auto document = QJsonDocument::fromJson(QByteArray::fromStdString(*raw));
+            if(document.isObject())
+              restore(document.object());
+          }
+        });
+    m_tree.add(path, std::move(state));
+  };
+  addState("/mapping/state", "MIDI assignments", [this] { return m_map->toJson(); },
+           [this](const QJsonObject& state) { m_map->load(state, nullptr); });
+  addState("/effects/chain", "Effect chain", [this] { return m_fx_panel->state(); },
+           [this](const QJsonObject& state) { m_fx_panel->restore(state); });
+
   m_tree.addAction("/play/trigger", "N", [this](const pxs::core::ValueList&) {
     trigger();
     return true;
@@ -1285,6 +1344,19 @@ void MainWindow::audioSettings()
   if(dlg.exec() != QDialog::Accepted)
     return;
 
+  const auto outputId = device->currentData().toByteArray();
+  auto selectedOutput = QMediaDevices::defaultAudioOutput();
+  for(const auto& candidate : QMediaDevices::audioOutputs())
+    if(candidate.id() == outputId)
+      selectedOutput = candidate;
+  const int outputCount = std::min(channels->value(), std::max(1, selectedOutput.maximumChannelCount()));
+  if(!m_fx_panel->supportsOutputCount(outputCount))
+  {
+    QMessageBox::information(this, tr("Audio and MIDI"),
+        tr("The effects chain is too large for %1 outputs. Remove an effect before increasing the output count.").arg(outputCount));
+    return;
+  }
+
   const int before = m_audio->rate();
   const bool restartInput = m_input.active()
       && (m_audio_settings.inputDevice != input->currentData().toByteArray()
@@ -1304,6 +1376,7 @@ void MainWindow::audioSettings()
     setLibrary(std::make_shared<Library>(*m_lib));
     reloadSounds();
   }
+  m_fx_panel->refresh();
   if(restartInput)
     armInput(true);
   if(midi && midi->currentData().toString() != m_midi_name)
@@ -1462,11 +1535,13 @@ void MainWindow::chooseFolder()
 }
 void MainWindow::loadFile(const QString& p, bool select)
 {
+  m_file_loading = true;
   statusBar()->showMessage(tr("Reading %1…").arg(p));
   m_loader.loadFile(p, m_audio->rate(), select);
 }
 void MainWindow::loadFolder(const QString& d, bool select)
 {
+  m_folder_loading = true;
   statusBar()->showMessage(tr("Reading %1…").arg(d));
   m_loader.loadFolder(d, m_audio->rate(), select);
 }
@@ -1475,7 +1550,12 @@ void MainWindow::reloadSounds()
 {
   if(m_lib->file)
     loadFile(QString::fromStdString(m_lib->file->path), false);
-  if(!m_lib->folderPath.empty())
+  if(!m_folder_paths.isEmpty())
+  {
+    m_folder_loading = true;
+    m_loader.loadPaths(QString::fromStdString(m_lib->folderPath), m_folder_paths, m_audio->rate(), false);
+  }
+  else if(!m_lib->folderPath.empty() && m_missing_folder.isEmpty())
     loadFolder(QString::fromStdString(m_lib->folderPath), false);
 }
 
@@ -1616,6 +1696,13 @@ void MainWindow::newProject()
   m_fx_panel->restore({});
   m_map->clear();
   m_loader.invalidate();
+  m_file_loading = m_folder_loading = false;
+  m_missing_file.clear();
+  m_missing_folder.clear();
+  m_missing_capture.clear();
+  m_folder_paths.clear();
+  m_unavailable_folder_paths.clear();
+  updateMediaStatus();
   m_input.stop();
   m_capture_raw.reset();
   m_capture_id.clear();
@@ -1627,9 +1714,100 @@ void MainWindow::newProject()
 
 void MainWindow::openProject()
 {
+#ifdef Q_OS_MACOS
+  const QString d = QFileDialog::getOpenFileName(this, tr("Open project"), {}, tr("KRUMB project (*.krumb)"));
+#else
   const QString d = QFileDialog::getExistingDirectory(this, tr("Open project"), {}, QFileDialog::ShowDirsOnly);
+#endif
   if(!d.isEmpty())
     readProject(d);
+}
+
+bool MainWindow::hasMissingMedia() const
+{
+  return (!m_file_loading && !m_missing_file.isEmpty())
+      || (!m_folder_loading && (!m_missing_folder.isEmpty() || !m_unavailable_folder_paths.isEmpty()))
+      || !m_missing_capture.isEmpty();
+}
+
+void MainWindow::updateMediaStatus()
+{
+  m_relink_media->setEnabled(hasMissingMedia());
+  if(hasMissingMedia())
+    statusBar()->showMessage(tr("Some audio is missing. Use File → Relink Missing Media…"), 8000);
+}
+
+void MainWindow::relinkMissing()
+{
+  const auto choose = [this](const QString& name, const QString& original, const QString& filter) {
+    return QFileDialog::getOpenFileName(this, name, QFileInfo(original).absolutePath(), filter);
+  };
+  if(!m_file_loading && !m_missing_file.isEmpty())
+  {
+    const auto found = choose(tr("Locate %1").arg(QFileInfo(m_missing_file).fileName()), m_missing_file, {});
+    if(!found.isEmpty())
+      loadFile(found, false);
+  }
+  if(!m_missing_capture.isEmpty())
+  {
+    const auto found = choose(tr("Locate the recorded audio"), m_missing_capture, tr("WAV audio (*.wav)"));
+    if(!found.isEmpty())
+    {
+      if(auto sound = readCaptureWave(found))
+      {
+        m_missing_capture.clear();
+        acceptCapture(std::move(sound), false);
+      }
+      else
+        QMessageBox::warning(this, "Krumb", tr("Cannot read the capture at %1.").arg(found));
+    }
+  }
+
+  if(!m_folder_loading && (!m_missing_folder.isEmpty() || !m_unavailable_folder_paths.isEmpty()))
+  {
+    const auto previous = m_missing_folder.isEmpty() ? QString::fromStdString(m_lib->folderPath) : m_missing_folder;
+    QMessageBox options(QMessageBox::Information, tr("Relink folder sounds"),
+                        tr("Locate the folder or choose replacements for individual sounds."),
+                        QMessageBox::Cancel, this);
+    auto* folder = options.addButton(tr("Locate Folder…"), QMessageBox::ActionRole);
+    auto* files = options.addButton(tr("Locate Files…"), QMessageBox::ActionRole);
+    files->setEnabled(!m_folder_paths.isEmpty());
+    options.exec();
+    if(options.clickedButton() == folder)
+    {
+      const auto found = QFileDialog::getExistingDirectory(this, tr("Locate audio folder"), previous);
+      if(!found.isEmpty())
+      {
+        if(m_folder_paths.isEmpty())
+          loadFolder(found, false);
+        else
+        {
+          for(auto& path : m_folder_paths)
+          {
+            const auto candidate = QDir(found).filePath(QFileInfo(path).fileName());
+            if(QFileInfo(candidate).isFile())
+              path = candidate;
+          }
+          m_folder_loading = true;
+          m_loader.loadPaths(found, m_folder_paths, m_audio->rate(), false);
+        }
+      }
+    }
+    else if(options.clickedButton() == files)
+    {
+      for(auto& path : m_folder_paths)
+        if(m_unavailable_folder_paths.contains(path))
+        {
+          const auto found = choose(tr("Locate %1").arg(QFileInfo(path).fileName()), path, {});
+          if(found.isEmpty())
+            break;
+          path = found;
+        }
+      m_folder_loading = true;
+      m_loader.loadPaths(previous, m_folder_paths, m_audio->rate(), false);
+    }
+  }
+  updateMediaStatus();
 }
 
 // A project is a folder: project.json (the values by address, the presets
@@ -1638,31 +1816,43 @@ namespace
 {
 constexpr int project_version = 1;
 
-// Copies a sound into the project unless the copy there is as big and as new
-// as it is; false when it could not
 bool copySound(const QString& from, const QString& to)
 {
   const QFileInfo src(from), dst(to);
+  if(!src.isFile())
+    return false;
   if(src.canonicalFilePath() == dst.canonicalFilePath())
     return true;
-  if(dst.exists() && dst.size() == src.size() && dst.lastModified() >= src.lastModified())
-    return true;
-  // Copied beside, then renamed: a copy that stops halfway never replaces a whole one
-  const QString part = to + ".part";
-  QFile::remove(part);
-  if(!QFile::copy(from, part))
+  QFile input(from);
+  QSaveFile output(to);
+  if(!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly))
     return false;
-  QFile::remove(to);
-  return QFile::rename(part, to);
+  while(!input.atEnd())
+  {
+    const auto block = input.read(1024 * 1024);
+    if(block.isEmpty() || output.write(block) != block.size())
+      return false;
+  }
+  return output.commit();
 }
 }
 
-bool MainWindow::saveProject(bool ask)
+bool MainWindow::saveProject(bool ask, bool collect)
 {
+  if(m_file_loading || m_folder_loading || (hasMissingMedia() && (ask || collect || m_project.isEmpty())))
+  {
+    QMessageBox::warning(this, tr("KRUMB project"),
+      hasMissingMedia() ? tr("Relink the missing audio before saving a project with its files.")
+                        : tr("Wait for the audio to finish loading before saving."));
+    return false;
+  }
   QString dir = m_project;
   if(ask || dir.isEmpty())
   {
-    dir = QFileDialog::getSaveFileName(this, tr("Save project"), "Krumb.krumb", tr("Krumb project (*.krumb)"));
+    const auto suggested = m_project.isEmpty() ? QStringLiteral("Krumb.krumb")
+        : QFileInfo(m_project).completeBaseName() + (collect ? QStringLiteral(" Collected.krumb") : QStringLiteral(".krumb"));
+    dir = QFileDialog::getSaveFileName(this, collect ? tr("Collect files into a project") : tr("Save project"),
+                                       suggested, tr("Krumb project (*.krumb)"));
     if(dir.isEmpty())
       return false;
     if(!dir.endsWith(".krumb"))
@@ -1692,32 +1882,52 @@ bool MainWindow::saveProject(bool ask)
   o["history_frozen"] = m_history_frozen;
   o["audio_fx"] = m_fx_panel->state();
 
-  if(m_lib->file && !m_lib->file->path.empty())
+  if(!m_missing_file.isEmpty())
+    o["file"] = root.relativeFilePath(m_missing_file);
+  else if(m_lib->file && !m_lib->file->path.empty())
   {
     const QString rel = "sounds/" + QFileInfo(QString::fromStdString(m_lib->file->path)).fileName();
     copyTo(QString::fromStdString(m_lib->file->path), rel);
     o["file"] = rel;
   }
-  if(m_capture_raw)
+  if(!m_missing_capture.isEmpty())
+    o["capture"] = root.relativeFilePath(m_missing_capture);
+  else if(m_capture_raw)
   {
     const QString rel = "sounds/capture-" + m_capture_id + ".wav";
     if(!QFileInfo::exists(root.filePath(rel)) && !writeWave(*m_capture_raw, root.filePath(rel)))
       failed << rel;
     o["capture"] = rel;
   }
-  if(!m_lib->folder.empty())
+  if(!m_folder_paths.isEmpty())
   {
     root.mkpath("sounds/folder");
     QJsonArray files;
-    for(const auto& s : m_lib->folder)
+    QSet<QString> names;
+    for(const auto& path : m_unavailable_folder_paths)
+      if(root.relativeFilePath(path).startsWith("sounds/folder/"))
+        names.insert(QFileInfo(path).fileName().toCaseFolded());
+    for(const auto& path : m_folder_paths)
     {
-      const QString rel = "sounds/folder/" + QFileInfo(QString::fromStdString(s->path)).fileName();
-      copyTo(QString::fromStdString(s->path), rel);
+      if(m_unavailable_folder_paths.contains(path))
+      {
+        files.append(root.relativeFilePath(path));
+        continue;
+      }
+      const QFileInfo source(path);
+      auto name = source.fileName();
+      for(int i = 2; names.contains(name.toCaseFolded()); ++i)
+        name = QStringLiteral("%1-%2.%3").arg(source.completeBaseName()).arg(i).arg(source.suffix());
+      names.insert(name.toCaseFolded());
+      const QString rel = "sounds/folder/" + name;
+      copyTo(path, rel);
       files.append(rel);
     }
     o["folder"] = "sounds/folder";
     o["folder_files"] = files;
   }
+  else if(!m_missing_folder.isEmpty())
+    o["folder"] = root.relativeFilePath(m_missing_folder);
   if(!failed.isEmpty())
   {
     QMessageBox::warning(this, "Krumb",
@@ -1791,6 +2001,13 @@ void MainWindow::readProject(const QString& dir)
   m_presets->setPresets(presets);
 
   m_loader.invalidate();
+  m_file_loading = m_folder_loading = false;
+  m_missing_file.clear();
+  m_missing_folder.clear();
+  m_missing_capture.clear();
+  m_folder_paths.clear();
+  m_unavailable_folder_paths.clear();
+  updateMediaStatus();
   m_input.stop();
   m_capture_raw.reset();
   m_capture_id.clear();
@@ -1800,17 +2017,38 @@ void MainWindow::readProject(const QString& dir)
   const QDir root(dir);
   if(o.contains("capture"))
   {
-    const auto path = root.filePath(o["capture"].toString());
+    const auto path = root.absoluteFilePath(o["capture"].toString());
     if(auto capture = readCaptureWave(path))
       acceptCapture(std::move(capture), false);
     else
-      statusBar()->showMessage(tr("Cannot read the project capture %1").arg(path), 8000);
+      m_missing_capture = path;
   }
   if(o.contains("file"))
-    loadFile(root.filePath(o["file"].toString()), false);
-  // The Source the project saved stays, whenever the folder is read
+  {
+    m_missing_file = root.absoluteFilePath(o["file"].toString());
+    if(QFileInfo(m_missing_file).isFile())
+      loadFile(m_missing_file, false);
+  }
   if(o.contains("folder"))
-    loadFolder(root.filePath(o["folder"].toString()), false);
+  {
+    const auto folder = root.absoluteFilePath(o["folder"].toString());
+    for(const auto& entry : o["folder_files"].toArray())
+      if(entry.isString() && !entry.toString().isEmpty())
+        m_folder_paths << root.absoluteFilePath(entry.toString());
+    if(!QDir(folder).exists())
+      m_missing_folder = folder;
+    for(const auto& path : m_folder_paths)
+      if(!QFileInfo(path).isFile())
+        m_unavailable_folder_paths << path;
+    if(!m_folder_paths.isEmpty())
+    {
+      m_folder_loading = true;
+      m_loader.loadPaths(folder, m_folder_paths, m_audio->rate(), false);
+    }
+    else if(m_missing_folder.isEmpty())
+      loadFolder(folder, false);
+  }
+  updateMediaStatus();
   setProjectPath(dir);
 }
 
