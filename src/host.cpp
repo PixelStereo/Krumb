@@ -58,6 +58,7 @@ Host::Host()
       {
         m_head_pos[i].store(h->pos[i], std::memory_order_relaxed);
         m_head_amp[i].store(h->amp[i], std::memory_order_relaxed);
+        m_head_motion[i].store((uint32_t(h->origin[i]) << 16) | h->progress[i], std::memory_order_relaxed);
       }
       m_head_count.store(n, std::memory_order_relaxed);
       m_scanning.store(h->scanning, std::memory_order_relaxed);

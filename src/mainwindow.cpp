@@ -145,13 +145,19 @@ MainWindow::MainWindow()
     if(m_remote.active())
       return;
     showSound();
-    m_wave->sync();
     showPeak();
     m_voices->setText(tr("VOICES  %1 / %2").arg(m_host.headCount()).arg(int(m_host.get(MaxVoices))));
   });
   m_tick.start();
   qApp->installEventFilter(this);
   m_timer.start(33);
+  auto* animation = new QTimer(this);
+  animation->setTimerType(Qt::PreciseTimer);
+  connect(animation, &QTimer::timeout, m_wave, [this] {
+    if(m_wave->isVisible())
+      m_wave->sync();
+  });
+  animation->start(16);
 }
 
 MainWindow::~MainWindow()

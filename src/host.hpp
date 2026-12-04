@@ -73,6 +73,11 @@ public:
   int headCount() const noexcept { return m_head_count.load(std::memory_order_relaxed); }
   double headPos(int i) const noexcept { return m_head_pos[i].load(std::memory_order_relaxed) / 65535.; }
   double headAmp(int i) const noexcept { return m_head_amp[i].load(std::memory_order_relaxed) / 255.; }
+  std::pair<double, double> headMotion(int i) const noexcept
+  {
+    const auto motion = m_head_motion[i].load(std::memory_order_relaxed);
+    return {double(motion >> 16) / 65535., double(motion & 0xffff) / 65535.};
+  }
   bool scanning() const noexcept { return m_scanning.load(std::memory_order_relaxed); }
   double scanAt() const noexcept { return m_scan.load(std::memory_order_relaxed) / 65535.; }
   int currentFile() const noexcept { return m_current.load(std::memory_order_relaxed); } // in the folder, -1: the file
@@ -115,6 +120,7 @@ private:
 
   std::array<float, Count> m_applied;
   std::array<std::atomic<uint16_t>, heads> m_head_pos{}, m_head_amp{};
+  std::array<std::atomic<uint32_t>, heads> m_head_motion{};
   std::atomic<int> m_head_count{0}, m_current{-1};
   std::atomic<bool> m_scanning{false};
   std::atomic<uint16_t> m_scan{0};

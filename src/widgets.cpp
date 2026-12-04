@@ -742,23 +742,20 @@ void WaveformView::paintEvent(QPaintEvent*)
     p.drawPolygon(tab, 3);
   }
 
-  // Each playing grain: a faint line at where it reads, and a dot as big and bright as its window, at a height of its own
+  // Keep the launch position fixed and let each grain climb over its lifetime.
   const int heads = m_host.headCount();
   p.setRenderHint(QPainter::Antialiasing);
+  p.setPen(Qt::NoPen);
   for(int i = 0; i < heads; i++)
   {
-    const double amp = m_host.headAmp(i);
-    const double x = std::round(m_host.headPos(i) * w) + 0.5;
-    QColor line = pal.text;
-    line.setAlpha(int(18 + amp * 50));
-    p.setPen(QPen(line, 1));
-    p.drawLine(QPointF(x, 0), QPointF(x, h));
+    const auto [origin, progress] = m_host.headMotion(i);
+    const double x = std::clamp(origin * w, 3., std::max(3., w - 3.));
+    const double y = h - band - 8 - progress * std::max(0., h - 2 * band - 16);
+    const double fade = std::clamp(std::min(progress, 1. - progress) * 8., 0., 1.);
     QColor dot = pal.warn;
-    dot.setAlpha(int(90 + amp * 165));
-    const double y = band + 8 + std::fmod(i * 0.6180339887, 1.) * (h - 2 * band - 16);
-    p.setPen(Qt::NoPen);
+    dot.setAlphaF(0.9 * fade);
     p.setBrush(dot);
-    p.drawEllipse(QPointF(x, y), 2. + 3. * amp, 2. + 3. * amp);
+    p.drawEllipse(QPointF(x, y), 3., 3.);
   }
 
   // The point under the cursor, in seconds

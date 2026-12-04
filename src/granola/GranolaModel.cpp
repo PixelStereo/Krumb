@@ -331,9 +331,9 @@ void Granola::send_playheads(int frames, const GrainSource& cur)
   if(!send_message)
     return;
 
-  // ~30 messages per second is plenty for display
+  // Publish grain motion at the display cadence.
   ui_frame_counter += frames;
-  if(ui_frame_counter < samplerate / 30.f)
+  if(ui_frame_counter < samplerate / 60.f)
     return;
   ui_frame_counter = 0;
 
@@ -360,6 +360,8 @@ void Granola::send_playheads(int frames, const GrainSource& cur)
     if(!g.m_active || g.m_source.data != cur.data)
       continue;
     ph.pos[ph.count] = uint16_t(std::lround(g.position() * playheads::pos_scale));
+    ph.origin[ph.count] = uint16_t(std::lround(g.startPosition() * playheads::pos_scale));
+    ph.progress[ph.count] = uint16_t(std::lround(g.progress() * playheads::pos_scale));
     ph.amp[ph.count]
         = uint8_t(std::lround(std::clamp(g.m_last_win, 0., 1.) * playheads::amp_scale));
     if(++ph.count == playheads::max_heads)

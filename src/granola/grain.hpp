@@ -75,6 +75,14 @@ public:
 
   //! Where it reads, a part of the sound
   double position() const noexcept;
+  double startPosition() const noexcept
+  {
+    return m_last > 0. ? std::clamp(read_index(0.) / m_last, 0., 1.) : 0.;
+  }
+  double progress() const noexcept
+  {
+    return std::clamp(double(m_phase_counter) * m_incr, 0., 1.);
+  }
   int channels() const noexcept { return m_channels; }
 
   // Read by the processor, its panel and its tests

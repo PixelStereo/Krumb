@@ -711,6 +711,7 @@ public:
     float tempo;             // of the tick, for the note values the panel shows
     uint8_t amp[max_heads];  // window amplitude
     uint16_t pos[max_heads]; // position in the current sound
+    uint16_t origin[max_heads], progress[max_heads];
   };
   // The sound that plays from the folder, and whether it could be decoded
   struct current_sound
