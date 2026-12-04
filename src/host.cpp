@@ -291,13 +291,30 @@ void Host::render(float* out, int frames, int channels) noexcept
     float* o = out + std::size_t(done) * channels;
     float peak = 0.f;
     for(int c = 0; c < std::min(made, channels); c++)
+    {
+      float channelPeak = 0.f;
       for(int s = 0; s < n; s++)
       {
-        peak = std::max(peak, float(std::abs(m_out[c][s])));
+        channelPeak = std::max(channelPeak, float(std::abs(m_out[c][s])));
         o[s * channels + c] = float(std::clamp(m_out[c][s], -1., 1.));
       }
-    if(peak > m_peak.load(std::memory_order_relaxed))
-      m_peak.store(peak, std::memory_order_relaxed);
+      const auto publish = [channelPeak](std::atomic<float>& meter) {
+        float previous = meter.load(std::memory_order_relaxed);
+        while(channelPeak > previous
+              && !meter.compare_exchange_weak(previous, channelPeak, std::memory_order_relaxed))
+        {
+        }
+      };
+      if(c < meteredOutputs)
+        publish(m_output_peaks[c]);
+      if(made == 1 && channels > 1)
+        publish(m_output_peaks[1]);
+      peak = std::max(peak, channelPeak);
+    }
+    float previous = m_peak.load(std::memory_order_relaxed);
+    while(peak > previous && !m_peak.compare_exchange_weak(previous, peak, std::memory_order_relaxed))
+    {
+    }
     // One output only: both sides
     if(made == 1 && channels > 1)
       for(int s = 0; s < n; s++)

@@ -147,7 +147,5 @@ private:
   pxs::filterview::FilterEditor* m_filters{};
   quint64 m_map_selected{0};
   bool m_help_shown{false};
-  float m_peak_hold{0.f}, m_peak_top{0.f};
-  int m_clip_ticks{0};
 };
 }

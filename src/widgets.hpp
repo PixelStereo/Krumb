@@ -86,15 +86,16 @@ class LevelMeter : public QWidget
 public:
   explicit LevelMeter(QWidget* parent = nullptr);
   QSize minimumSizeHint() const override { return {160, 26}; }
-  void setLevel(float level, float hold, bool clipped); // linear
+  void setLevels(Host& host, int channels);
   QSize sizeHint() const override { return {240, 26}; }
 
 protected:
   void paintEvent(QPaintEvent*) override;
 
 private:
-  float m_level{0.f}, m_hold{0.f};
-  bool m_clip{false};
+  struct Meter { float level{}, hold{}; int clip{}; };
+  std::array<Meter, Host::meteredOutputs> m_levels{};
+  int m_channels{};
 };
 
 //! A piano from C4 to C6 to play the grains with the mouse. It lights the notes

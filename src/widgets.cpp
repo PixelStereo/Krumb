@@ -184,67 +184,59 @@ LevelMeter::LevelMeter(QWidget* parent) : QWidget{parent}
   setFixedHeight(26);
 }
 
-void LevelMeter::setLevel(float level, float hold, bool clipped)
+void LevelMeter::setLevels(Host& host, int channels)
 {
-  if(level == m_level && hold == m_hold && clipped == m_clip)
-    return;
-  m_level = level;
-  m_hold = hold;
-  m_clip = clipped;
+  m_channels = std::clamp(channels, 0, Host::meteredOutputs);
+  for(int channel = 0; channel < Host::meteredOutputs; ++channel)
+  {
+    const float peak = host.takeOutputPeak(channel);
+    auto& meter = m_levels[channel];
+    if(channel >= m_channels)
+      meter = {};
+    else
+    {
+      meter.level = std::max(peak, meter.level * 0.93f);
+      meter.hold = std::max(peak, meter.hold * 0.985f);
+      meter.clip = peak > 1.f ? 45 : std::max(0, meter.clip - 1);
+    }
+  }
   update();
 }
 
 void LevelMeter::paintEvent(QPaintEvent*)
 {
+  if(m_channels == 0)
+    return;
+
   QPainter p(this);
-  p.setRenderHint(QPainter::Antialiasing);
   const auto pal = pxs::current();
-  const QRectF r(0.5, 0.5, width() - 1., 12.);
-  p.setPen(QPen(pal.light, 1));
-  p.setBrush(pal.dark);
-  p.drawRoundedRect(r, 5, 5);
-  // -60 dB at the left, 0 at the right
-  const auto at = [&](float v) {
-    const double db = v > 1e-3f ? 20. * std::log10(double(v)) : -60.;
-    return r.left() + std::clamp((db + 60.) / 60., 0., 1.) * r.width();
+  const double cell = double(width()) / m_channels;
+  const bool showNumbers = cell >= 15.;
+  const double barHeight = showNumbers ? 14. : height() - 2.;
+  const auto fraction = [](float level) {
+    return std::clamp((20. * std::log10(std::max(double(level), 0.001)) + 60.) / 60., 0., 1.);
   };
-  // Cyan, then yellow, then red: the colours of the logo's two sides meeting
-  QLinearGradient g(r.left(), 0, r.right(), 0);
-  g.setColorAt(0., pal.ok);
-  g.setColorAt(0.72, pal.ok.lighter(115));
-  g.setColorAt(0.86, pal.warn);
-  g.setColorAt(1., pal.bad);
-  p.setPen(Qt::NoPen);
-  p.setBrush(g);
-  p.save();
-  QPainterPath clip;
-  clip.addRoundedRect(r.adjusted(1.5, 1.5, -1.5, -1.5), 4, 4);
-  p.setClipPath(clip);
-  p.drawRect(QRectF(r.left() + 1, r.top() + 1, std::max(at(m_level) - r.left() - 1, 0.), r.height() - 2));
-  p.restore();
-  if(m_hold > 1e-3f)
+  p.setFont(QFont(font().family(), 8));
+  for(int channel = 0; channel < m_channels; ++channel)
   {
-    p.setPen(QPen(pal.text, 2, Qt::SolidLine, Qt::RoundCap));
-    p.drawLine(QPointF(at(m_hold), r.top() + 3), QPointF(at(m_hold), r.bottom() - 3));
-  }
-  if(m_clip)
-  {
-    p.setPen(Qt::NoPen);
-    p.setBrush(pal.bad);
-    p.drawRoundedRect(QRectF(r.right() - 9, r.top() + 2, 7, r.height() - 4), 3, 3);
-  }
-  // The scale
-  QFont small = font();
-  small.setPointSizeF(std::max(small.pointSizeF() * 0.78, 7.));
-  p.setFont(small);
-  p.setPen(pal.placeholder);
-  for(int db : {-60, -48, -36, -24, -12, -6, 0})
-  {
-    const double x = r.left() + (db + 60.) / 60. * r.width();
-    p.drawLine(QPointF(x, r.bottom() + 2), QPointF(x, r.bottom() + 4));
-    const QString t = db == 0 ? QStringLiteral("0 dB") : QString::number(db);
-    const double tw = QFontMetricsF(small).horizontalAdvance(t);
-    p.drawText(QPointF(std::clamp(x - tw / 2, 0., width() - tw), height() - 1.5), t);
+    const auto& meter = m_levels[channel];
+    const QRectF slot(channel * cell + 1., 1., std::max(1., cell - 2.), barHeight);
+    p.fillRect(slot, pal.dark);
+    const double filled = barHeight * fraction(meter.level);
+    p.fillRect(QRectF(slot.left(), slot.bottom() - filled, slot.width(), filled),
+               meter.clip ? pal.bad : meter.level > 0.75f ? pal.warn : pal.ok);
+    if(meter.hold > 0.001f)
+    {
+      const double y = slot.bottom() - barHeight * fraction(meter.hold);
+      p.setPen(pal.text);
+      p.drawLine(QPointF(slot.left(), y), QPointF(slot.right(), y));
+    }
+    if(showNumbers)
+    {
+      p.setPen(pal.muted);
+      p.drawText(QRectF(channel * cell, barHeight + 1., cell, height() - barHeight - 1.),
+                 Qt::AlignCenter, QString::number(channel + 1));
+    }
   }
 }
 

@@ -566,7 +566,7 @@ void MainWindow::build()
   m_voices = new QLabel;
   m_voices->setObjectName("stat");
   m_meter = new LevelMeter;
-  m_meter->setToolTip(tr("Output level, -60 dB to full scale; the end goes red when it went past and was cut"));
+  m_meter->setToolTip(tr("One peak meter per output channel, from -60 dB to full scale. Red indicates clipping."));
   auto* level = new QVBoxLayout;
   level->setSpacing(2);
   level->addWidget(m_voices);
@@ -926,15 +926,7 @@ void MainWindow::updateEnabled()
 
 void MainWindow::showPeak()
 {
-  const float p = m_host.takePeak();
-  // Falls by a quarter of a second's worth of decibels at each tick, jumps up at once
-  m_peak_hold = std::max(p, m_peak_hold * 0.93f);
-  if(p > 1.f)
-    m_clip_ticks = 45; // CLIP stays for a second and a half
-  else if(m_clip_ticks > 0)
-    m_clip_ticks--;
-  m_peak_top = std::max(p, m_peak_top * 0.985f); // the marker stays a little longer than the bar
-  m_meter->setLevel(std::min(m_peak_hold, 1.f), std::min(m_peak_top, 1.f), m_clip_ticks > 0);
+  m_meter->setLevels(m_host, m_audio->channels());
 }
 
 void MainWindow::startAudio()

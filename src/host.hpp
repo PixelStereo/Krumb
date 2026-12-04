@@ -54,6 +54,7 @@ class Host
 public:
   static constexpr int block = 512;
   static constexpr int heads = 32;
+  static constexpr int meteredOutputs = 64;
 
   Host();
   ~Host();
@@ -78,6 +79,8 @@ public:
   int outputs() const noexcept { return m_outputs.load(std::memory_order_relaxed); }
   //! The loudest sample the output made since the last call, before it was clipped
   float takePeak() noexcept { return m_peak.exchange(0.f, std::memory_order_relaxed); }
+
+  float takeOutputPeak(int channel) noexcept { return m_output_peaks[channel].exchange(0.f, std::memory_order_relaxed); }
 
   // ---- the audio thread
   void midiRealtime(uint8_t status, uint8_t d1, uint8_t d2) noexcept;
@@ -104,6 +107,7 @@ private:
   std::vector<std::shared_ptr<Library>> m_trash;
   std::atomic<bool> m_has_pending{false};
   std::atomic<float> m_peak{0.f};
+  std::array<std::atomic<float>, meteredOutputs> m_output_peaks{};
   std::shared_ptr<Library> m_lib;
 
   std::vector<std::array<uint8_t, 3>> m_midi_in, m_midi_now, m_midi_rt;
