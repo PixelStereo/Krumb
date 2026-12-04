@@ -9,6 +9,7 @@
 
 #include <array>
 #include <bitset>
+#include <vector>
 
 class QNetworkReply;
 
@@ -28,6 +29,7 @@ public:
   bool writable(P id) const { return m_online && (m_controls[id].access & 2); }
   double value(P id) const { return m_controls[id].value; }
   int folderSize() const;
+  const auto& outputPeaks() const { return m_output_peaks; }
   bool set(P id, double value);
   void trigger();
   void note(int note, int velocity);
@@ -56,6 +58,7 @@ private:
   QUrl m_endpoint;
   std::array<Control, Count> m_controls{};
   std::bitset<128> m_notes;
+  std::vector<float> m_output_peaks;
   bool m_active{}, m_online{};
 };
 

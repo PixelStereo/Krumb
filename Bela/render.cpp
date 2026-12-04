@@ -21,6 +21,8 @@ std::unique_ptr<app::Host> host;
 std::unique_ptr<Midi> midi;
 std::unique_ptr<bela::Osc> osc;
 std::vector<float> output;
+std::shared_ptr<Granola::LiveAudio> live;
+uint64_t inputFrame{};
 
 std::string trim(std::string_view text)
 {
@@ -113,7 +115,7 @@ void configure(BelaContext* context)
   engine->set(app::OutChannels, std::min(2u, context->audioOutChannels));
   fs::path sample, folder;
   std::string midiPort, line;
-  unsigned oscPort = 9000, queryPort = 9001;
+  unsigned oscPort = 9000, queryPort = 9001, historySeconds = 0;
   unsigned lineNumber = 0;
   while(std::getline(config, line))
   {
@@ -134,6 +136,12 @@ void configure(BelaContext* context)
         folder = value;
       else if(key == "midi")
         midiPort = value;
+      else if(key == "live_history")
+      {
+        historySeconds = port(value);
+        if(historySeconds != 0 && historySeconds != 5 && historySeconds != 10 && historySeconds != 20)
+          throw std::runtime_error("live_history must be 0, 5, 10 or 20 seconds");
+      }
       else if(key == "osc_port")
         oscPort = port(value);
       else if(key == "oscquery_port")
@@ -169,6 +177,22 @@ void configure(BelaContext* context)
     throw std::runtime_error("set sample in krumb.conf");
   if(engine->get(app::Source) == 1 && folder.empty())
     throw std::runtime_error("set folder in krumb.conf for sound/source=folder");
+  if(engine->get(app::Source) == app::CaptureSource)
+    throw std::runtime_error("use an exported WAV as the sample for Bela");
+  if(historySeconds && !context->audioInChannels)
+    throw std::runtime_error("Bela audio input is unavailable");
+  if(engine->get(app::Source) == app::LiveSource && !historySeconds)
+    throw std::runtime_error("set live_history in krumb.conf for sound/source=live");
+  if(historySeconds)
+  {
+    library->live = std::make_shared<Granola::LiveAudio>(
+        int(context->audioSampleRate), int(std::min(context->audioInChannels, 8u)),
+        std::size_t(context->audioSampleRate) * (historySeconds + 5));
+    engine->setLiveSeconds(int(historySeconds));
+  }
+  library->whiteNoise = app::makeNoise(false, int(context->audioSampleRate));
+  library->pinkNoise = app::makeNoise(true, int(context->audioSampleRate));
+  const auto history = library->live;
   if(!sample.empty())
     library->file = loadSound(sample, context->audioSampleRate, budget);
   if(!folder.empty())
@@ -201,7 +225,7 @@ void configure(BelaContext* context)
 
   std::unique_ptr<bela::Osc> network;
   if(oscPort)
-    network = std::make_unique<bela::Osc>(*engine, oscPort, queryPort, maxOutputs, hasSample, folderSize);
+    network = std::make_unique<bela::Osc>(*engine, oscPort, queryPort, maxOutputs, hasSample, folderSize, bool(history));
   output.resize(std::size_t{context->audioFrames} * context->audioOutChannels);
 
   std::unique_ptr<Midi> input;
@@ -216,6 +240,8 @@ void configure(BelaContext* context)
   osc = std::move(network);
   midi = std::move(input);
   host = std::move(engine);
+  live = history;
+  inputFrame = 0;
 }
 }
 
@@ -248,7 +274,18 @@ void render(BelaContext* context, void*)
     }
   }
 
-  if(context->flags & BELA_FLAG_INTERLEAVED)
+  const bool interleaved = context->flags & BELA_FLAG_INTERLEAVED;
+  if(live)
+  {
+    for(unsigned frame = 0; frame < context->audioFrames; ++frame)
+      for(int channel = 0; channel < live->channels; ++channel)
+        live->write(inputFrame + frame, channel, interleaved ? audioRead(context, frame, channel)
+                                                            : audioReadNI(context, frame, channel));
+    inputFrame += context->audioFrames;
+    live->publish(inputFrame);
+  }
+
+  if(interleaved)
   {
     host->render(context->audioOut, context->audioFrames, context->audioOutChannels);
     return;
@@ -263,6 +300,7 @@ void cleanup(BelaContext*, void*)
 {
   osc.reset();
   midi.reset();
+  live.reset();
   host.reset();
   output.clear();
 }

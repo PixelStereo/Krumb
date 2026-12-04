@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <QWidget>
 #include <QElapsedTimer>
+#include <span>
 #include <bitset>
 #include <memory>
 #include <vector>
@@ -88,6 +89,7 @@ public:
   explicit LevelMeter(QWidget* parent = nullptr);
   QSize minimumSizeHint() const override { return {160, 26}; }
   void setLevels(Host& host, int channels);
+  void setLevels(std::span<const float> peaks, unsigned ticks = 1);
   QSize sizeHint() const override { return {240, 26}; }
 
 protected:

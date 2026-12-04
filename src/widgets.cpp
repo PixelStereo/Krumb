@@ -186,18 +186,26 @@ LevelMeter::LevelMeter(QWidget* parent) : QWidget{parent}
 
 void LevelMeter::setLevels(Host& host, int channels)
 {
-  m_channels = std::clamp(channels, 0, Host::meteredOutputs);
+  std::array<float, Host::meteredOutputs> peaks;
+  for(int channel = 0; channel < Host::meteredOutputs; ++channel)
+    peaks[channel] = host.takeOutputPeak(channel);
+  setLevels(std::span(peaks).first(std::clamp(channels, 0, Host::meteredOutputs)));
+}
+
+void LevelMeter::setLevels(std::span<const float> peaks, unsigned ticks)
+{
+  m_channels = std::min(int(peaks.size()), Host::meteredOutputs);
   for(int channel = 0; channel < Host::meteredOutputs; ++channel)
   {
-    const float peak = host.takeOutputPeak(channel);
     auto& meter = m_levels[channel];
     if(channel >= m_channels)
       meter = {};
     else
     {
-      meter.level = std::max(peak, meter.level * 0.93f);
-      meter.hold = std::max(peak, meter.hold * 0.985f);
-      meter.clip = peak > 1.f ? 45 : std::max(0, meter.clip - 1);
+      const float peak = peaks[channel];
+      meter.level = std::max(peak, meter.level * std::pow(0.93f, float(ticks)));
+      meter.hold = std::max(peak, meter.hold * std::pow(0.985f, float(ticks)));
+      meter.clip = peak > 1.f ? 45 : std::max(0, meter.clip - int(ticks));
     }
   }
   update();

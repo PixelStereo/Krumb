@@ -53,8 +53,6 @@ private:
   QString m_error;
 };
 
-std::shared_ptr<Sound> makeNoise(bool pink, int rate);
-
 std::shared_ptr<Sound> soundAtRate(const std::shared_ptr<Sound>& sound, int rate);
 bool writeWave(const Sound& sound, const QString& path);
 

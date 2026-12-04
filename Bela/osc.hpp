@@ -10,7 +10,7 @@ class Osc
 {
 public:
   Osc(app::Host& host, unsigned oscPort, unsigned queryPort, unsigned outputs,
-      bool hasSample, unsigned folderSize);
+      bool hasSample, unsigned folderSize, bool hasLive);
   ~Osc();
 
 private:

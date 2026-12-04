@@ -924,7 +924,7 @@ void MainWindow::setBelaMode(bool active)
   m_drawer_tabs->setTabEnabled(0, !active);
   m_preset_button->setEnabled(!active);
   m_wave->setVisible(!active);
-  m_meter->setVisible(!active);
+  m_meter->setVisible(!active || !m_remote.outputPeaks().empty());
   m_voices->setVisible(!active);
   setAcceptDrops(!active);
   refreshSoundList();
@@ -954,6 +954,11 @@ void MainWindow::syncRemote()
 {
   if(m_remote.active())
   {
+    m_meter->setVisible(!m_remote.outputPeaks().empty());
+    if(m_remote.online())
+      m_meter->setLevels(m_remote.outputPeaks(), 5);
+    else
+      m_meter->setLevels(std::span<const float>{});
     m_status->setText(m_remote.online() ? tr("Bela remote") : tr("Bela remote · waiting for connection"));
     if(m_files->count() != m_remote.folderSize())
       refreshSoundList();

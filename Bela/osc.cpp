@@ -93,9 +93,20 @@ Value parameterValue(const app::Def& def, double value, const std::vector<std::s
 }
 
 void declare(pxs::tree::Tree& tree, app::Host& host, unsigned outputs,
-             bool hasSample, unsigned folderSize)
+             bool hasSample, unsigned folderSize, bool hasLive)
 {
   using Type = pxs::tree::Parameter::Type;
+  const auto sourceAvailable = [=](int source) {
+    switch(source)
+    {
+      case app::FileSource: return hasSample;
+      case app::FolderSource: return folderSize != 0;
+      case app::WhiteNoiseSource:
+      case app::PinkNoiseSource: return true;
+      case app::LiveSource: return hasLive;
+      default: return false;
+    }
+  };
   for(const auto& def : app::defs)
   {
     const auto type = def.kind == app::Kind::Float ? Type::Float
@@ -112,8 +123,7 @@ void declare(pxs::tree::Tree& tree, app::Host& host, unsigned outputs,
     else if(type != Type::Bool)
       parameter->range(def.min, def.max);
 
-    if((def.id == app::Source && (!hasSample || !folderSize))
-       || (def.id == app::FolderIndex && !folderSize))
+    if(def.id == app::FolderIndex && !folderSize)
       parameter->readOnly();
 
     const double defaultValue = def.id == app::Source || def.id == app::OutChannels
@@ -121,17 +131,25 @@ void declare(pxs::tree::Tree& tree, app::Host& host, unsigned outputs,
     parameter->byDefault(parameterValue(def, defaultValue, keys));
     parameter->bind(
         [&host, def, keys] { return parameterValue(def, host.get(def.id), keys); },
-        [&host, id = def.id, keys](const Value& value) {
+        [&host, id = def.id, keys, sourceAvailable](const Value& value) {
           if(const auto* key = value.get<std::string>(); !keys.empty() && key)
           {
             const auto match = std::find(keys.begin(), keys.end(), *key);
-            if(match != keys.end())
+            if(match != keys.end() && (id != app::Source || sourceAvailable(int(match - keys.begin()))))
               host.set(id, match - keys.begin());
           }
-          else if(const auto number = value.number(); number && std::isfinite(*number))
+          else if(const auto number = value.number(); id != app::Source && number && std::isfinite(*number))
             host.set(id, *number);
         });
     tree.add(std::string{"/krumb/"} + def.address, std::move(parameter)).description = def.help;
+  }
+
+  for(unsigned channel = 0; channel < outputs; ++channel)
+  {
+    auto meter = std::make_unique<pxs::tree::Parameter>("peak", "Output peak", Type::Float);
+    meter->readOnly();
+    meter->bind([&host, channel] { return Value(double(host.takeOutputPeak(int(channel)))); });
+    tree.add("/krumb/meters/output/" + std::to_string(channel + 1), std::move(meter));
   }
 
   tree.addAction("/krumb/play/trigger", "N", [&host](const pxs::ValueList& args) {
@@ -211,10 +229,10 @@ void writeResponse(int fd, std::string_view method, const pxs::tree::HttpAnswer&
 struct Osc::Service
 {
   Service(app::Host& host, unsigned oscPort, unsigned queryPort, unsigned outputs,
-          bool hasSample, unsigned folderSize)
+          bool hasSample, unsigned folderSize, bool hasLive)
       : udp{openSocket(SOCK_DGRAM, oscPort)}, http{openSocket(SOCK_STREAM, queryPort)}
   {
-    declare(tree, host, outputs, hasSample, folderSize);
+    declare(tree, host, outputs, hasSample, folderSize, hasLive);
     info.name = "Krumb Bela";
     info.oscPort = oscPort;
     receive = std::jthread([this](std::stop_token stop) { receiveOsc(stop); });
@@ -271,8 +289,8 @@ struct Osc::Service
 };
 
 Osc::Osc(app::Host& host, unsigned oscPort, unsigned queryPort, unsigned outputs,
-         bool hasSample, unsigned folderSize)
-    : service{std::make_unique<Service>(host, oscPort, queryPort, outputs, hasSample, folderSize)}
+         bool hasSample, unsigned folderSize, bool hasLive)
+    : service{std::make_unique<Service>(host, oscPort, queryPort, outputs, hasSample, folderSize, hasLive)}
 {
 }
 

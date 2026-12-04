@@ -12,44 +12,9 @@
 #include <QUrl>
 
 #include <algorithm>
-#include <array>
-#include <bit>
-#include <random>
 
 namespace app
 {
-std::shared_ptr<Sound> makeNoise(bool pink, int rate)
-{
-  auto sound = std::make_shared<Sound>();
-  sound->name = pink ? "Pink noise" : "White noise";
-  sound->rate = rate;
-  auto& samples = sound->data.emplace_back(std::size_t(rate) * 8);
-  std::mt19937 engine(0x4b52554du);
-  const auto white = [&] { return double(engine()) / double(engine.max()) * 2. - 1.; };
-  // Sum independently refreshed bands at octave-spaced intervals (Voss–McCartney).
-  std::array<double, 16> bands;
-  double sum = 0.;
-  for(auto& band : bands)
-    sum += band = white();
-  for(std::size_t i = 0; i < samples.size(); ++i)
-  {
-    if(pink)
-    {
-      const auto band = std::countr_zero(i + 1);
-      if(band < int(bands.size()))
-      {
-        sum -= bands[band];
-        sum += bands[band] = white();
-      }
-      samples[i] = float((sum + white()) * 0.045);
-    }
-    else
-      samples[i] = float(white() * 0.16);
-  }
-  sound->finish();
-  return sound;
-}
-
 void AudioSettings::load()
 {
   QSettings s;
@@ -314,6 +279,8 @@ void AudioInput::startRecording()
 
 void AudioInput::read()
 {
+  if(!m_stream || !m_history)
+    return;
   m_pending += m_stream->readAll();
   const int bytesPerFrame = m_format.bytesPerFrame();
   const auto frames = m_pending.size() / bytesPerFrame;

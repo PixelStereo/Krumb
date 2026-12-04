@@ -35,6 +35,8 @@ struct Sound
   }
 };
 
+std::shared_ptr<Sound> makeNoise(bool pink, int rate);
+
 //! What the processor plays: one file, and a folder of them
 struct Library
 {

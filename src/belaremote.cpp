@@ -66,6 +66,7 @@ void BelaRemote::open(const QUrl& endpoint)
 void BelaRemote::close()
 {
   m_timer.stop();
+  m_output_peaks.clear();
   if(m_request)
   {
     disconnect(m_request, nullptr, this, nullptr);
@@ -121,6 +122,16 @@ void BelaRemote::note(int note, int velocity)
 
 void BelaRemote::apply(const pxs::oscquery::RemoteTree& tree, const std::array<Control, Count>& before)
 {
+  m_output_peaks.clear();
+  for(int output = 1; output <= 64; ++output)
+  {
+    const auto* node = tree.find(QStringLiteral("/krumb/meters/output/%1").arg(output));
+    if(!node || node->value.isEmpty())
+      break;
+    m_output_peaks.push_back(float(std::clamp(node->value.at(0).toDouble(), 0., 128.)));
+  }
+  m_timer.setInterval(m_output_peaks.empty() ? 750 : 150);
+
   for(const auto& def : defs)
   {
     auto& control = m_controls[def.id];
