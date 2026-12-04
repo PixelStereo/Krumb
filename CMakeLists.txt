@@ -13,20 +13,31 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Core Widgets Network Multimedia)
 # pxs-qt, pinned as a submodule on its release tag; it brings pxs-core.
 add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
 
-add_executable(Krumb WIN32 MACOSX_BUNDLE
+# The icon: the .icns in the bundle's Resources, the .ico in the Windows executable
+set(KRUMB_ICON packaging/krumb.icns)
+set_source_files_properties(${KRUMB_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+if(WIN32)
+  configure_file(packaging/krumb.rc.in "${CMAKE_BINARY_DIR}/krumb.rc" @ONLY)
+  set(KRUMB_ICON "${CMAKE_BINARY_DIR}/krumb.rc")
+endif()
+
+add_executable(Krumb WIN32 MACOSX_BUNDLE ${KRUMB_ICON}
   src/main.cpp src/mainwindow.cpp src/mainwindow.hpp
   src/host.cpp src/host.hpp src/params.hpp
   src/audio.cpp src/audio.hpp
   src/widgets.cpp src/widgets.hpp
+  src/logo.cpp src/logo.hpp src/midimap.cpp src/midimap.hpp
   src/granola/GranolaModel.cpp src/granola/grain.cpp)
 target_include_directories(Krumb PRIVATE src/compat src/granola)
 set_target_properties(Krumb PROPERTIES OUTPUT_NAME "${KRUMB_APP_NAME}"
   MACOSX_BUNDLE_GUI_IDENTIFIER com.pixelstereo.krumb
+  MACOSX_BUNDLE_ICON_FILE krumb.icns
   MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Info.plist.in")
 target_compile_definitions(Krumb PRIVATE KRUMB_VERSION="${KRUMB_VERSION}" KRUMB_NAME="${KRUMB_APP_NAME}")
 target_link_libraries(Krumb PRIVATE
   Qt6::Widgets Qt6::Multimedia
-  pxs::tree pxs::oscquery pxs::theme pxs::widgets pxs::presetview pxs::midi)
+  pxs::tree pxs::oscquery pxs::theme pxs::widgets pxs::presetview pxs::midi
+  pxs::interaction pxs::filterview)
 
 # What the loader makes of a file: ninja loader_test && ./loader_test file.wav [rate]
 add_executable(loader_test EXCLUDE_FROM_ALL tests/loader_test.cpp src/audio.cpp src/host.cpp
@@ -39,3 +50,14 @@ enable_testing()
 add_executable(host_test tests/host_test.cpp src/host.cpp src/granola/GranolaModel.cpp src/granola/grain.cpp)
 target_include_directories(host_test PRIVATE src/compat src/granola)
 add_test(NAME host COMMAND host_test)
+
+# The application icons, painted from the logo: ninja make_icons && ./make_icons packaging/
+add_executable(make_icons EXCLUDE_FROM_ALL tools/make_icons.cpp src/logo.cpp)
+target_include_directories(make_icons PRIVATE src)
+target_link_libraries(make_icons PRIVATE Qt6::Gui)
+
+# MIDI mapping without a controller: ctest
+add_executable(midimap_test tests/midimap_test.cpp src/midimap.cpp)
+target_include_directories(midimap_test PRIVATE src)
+target_link_libraries(midimap_test PRIVATE Qt6::Core pxs::interaction pxs::midi)
+add_test(NAME midimap COMMAND midimap_test)

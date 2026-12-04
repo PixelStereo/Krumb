@@ -3,34 +3,45 @@
 #include "spread.hpp"
 
 #include <QMouseEvent>
+#include <QLineEdit>
 #include <QStringList>
 #include <QWidget>
 #include <bitset>
 #include <memory>
 #include <vector>
 
-class SliderField;
-
 namespace app
 {
-//! A control: a dial (or none, for whole numbers) with its label and a number
-//! to drag sideways or double-click and type
-class Knob : public QWidget
+//! A whole number as a readout: drag up or down, wheel, arrow keys, double-click to type it. Its caption is the layout's.
+class NumberBox : public QWidget
 {
   Q_OBJECT
 public:
-  Knob(const QString& label, double min, double max, double def, int decimals, double skew,
-      bool dial, const QString& unit = {}, QWidget* parent = nullptr);
+  NumberBox(double min, double max, double def, bool compact = false, QWidget* parent = nullptr);
   void setValue(double v); // no signal
   double value() const { return m_value; }
+  QSize sizeHint() const override;
 signals:
   void edited(double v);
 
+protected:
+  void paintEvent(QPaintEvent*) override;
+  void mousePressEvent(QMouseEvent*) override;
+  void mouseMoveEvent(QMouseEvent*) override;
+  void mouseDoubleClickEvent(QMouseEvent*) override;
+  void wheelEvent(QWheelEvent*) override;
+  void keyPressEvent(QKeyEvent*) override;
+  void resizeEvent(QResizeEvent*) override;
+
 private:
-  class Dial;
-  Dial* m_dial{};
-  SliderField* m_field{};
-  double m_value;
+  void commit(double v);
+  void edit();
+  double m_min, m_max, m_def, m_value;
+  bool m_compact;
+  QPointF m_press;
+  double m_press_value{0};
+  int m_wheel{0};
+  QLineEdit* m_edit{};
 };
 
 //! A choice in the room of one line: the current one between two arrows. A click
@@ -67,15 +78,16 @@ private:
   int m_wheel{0};
 };
 
-//! The level of the output as a bar from -60 dB to full scale, with the loudest
+//! The level of the output as a bar from -60 dB to full scale, with its scale below, the loudest
 //! it has just been and a red end when it went past
 class LevelMeter : public QWidget
 {
   Q_OBJECT
 public:
   explicit LevelMeter(QWidget* parent = nullptr);
+  QSize minimumSizeHint() const override { return {160, 26}; }
   void setLevel(float level, float hold, bool clipped); // linear
-  QSize sizeHint() const override { return {130, 14}; }
+  QSize sizeHint() const override { return {240, 26}; }
 
 protected:
   void paintEvent(QPaintEvent*) override;
@@ -85,17 +97,17 @@ private:
   bool m_clip{false};
 };
 
-//! A piano from C4 to E5 to play the grains with the mouse. It lights the notes
+//! A piano from C4 to C6 to play the grains with the mouse. It lights the notes
 //! that are held, from whichever way they come (this keyboard, the computer's
 //! keys, MIDI, OSC); the computer's keys are written on the white ones.
 class KeyboardStrip : public QWidget
 {
   Q_OBJECT
 public:
-  static constexpr int first = 60, last = 76;
-  explicit KeyboardStrip(QWidget* parent = nullptr) : QWidget(parent) { setFixedHeight(44); setMinimumWidth(220); }
+  static constexpr int first = 60, last = 84;
+  explicit KeyboardStrip(QWidget* parent = nullptr) : QWidget(parent) { setFixedHeight(46); setMinimumWidth(260); }
   void setHeld(int note, bool on);
-  QSize sizeHint() const override { return {300, 44}; }
+  QSize sizeHint() const override { return {560, 46}; }
 signals:
   void pressed(int note);
   void released(int note);
@@ -166,7 +178,7 @@ class WindowView : public QWidget
 {
   Q_OBJECT
 public:
-  explicit WindowView(QWidget* parent = nullptr) : QWidget(parent) { setMinimumHeight(110); }
+  explicit WindowView(QWidget* parent = nullptr) : QWidget(parent) { setMinimumHeight(80); }
   void set(int shape, double x, double y);
   QSize sizeHint() const override { return {220, 130}; }
 signals:
