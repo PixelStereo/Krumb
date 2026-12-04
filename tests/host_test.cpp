@@ -194,6 +194,14 @@ int main()
       effects.process(stereo, 64, 2);
     }
     CHECK(std::abs(stereo[0] - stereo[1]) < 0.01f, "Stereo width did not change the audio");
+    auto multichannelWidth = pxs::faust::Effect::create("width", 48000, 5);
+    multichannelWidth->setValue(0, 0.f);
+    effects.replace({multichannelWidth});
+    float surround[] = {0.5f, -0.5f, 0.4f, 0.2f, 0.25f};
+    effects.process(surround, 1, 5);
+    CHECK(surround[0] == 0.f && surround[1] == 0.f
+          && std::abs(surround[2] - 0.3f) < 1e-6f && std::abs(surround[3] - 0.3f) < 1e-6f
+          && surround[4] == 0.25f, "effects must process every pair and retain an unpaired output");
   }
 
   // Libraries swapped while it plays, as often as the panel can: the audio
