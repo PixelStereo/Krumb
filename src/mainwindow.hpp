@@ -123,6 +123,7 @@ private:
   QPushButton* m_arm_input{};
   QPushButton* m_freeze{};
   QPushButton* m_record{};
+  QPushButton* m_save_capture_button{};
   QComboBox* m_history{};
   QLabel* m_input_status{};
   QProgressBar* m_input_level{};

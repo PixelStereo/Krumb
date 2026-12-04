@@ -40,8 +40,10 @@
 #include <QPushButton>
 #include <QProgressBar>
 #include <QUuid>
-#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-#include <QPermissions>
+#ifdef Q_OS_MACOS
+#include "microphone_mac.hpp"
+#include <QDesktopServices>
+#include <QPointer>
 #endif
 #include <QSaveFile>
 #include <QShortcut>
@@ -513,6 +515,9 @@ void MainWindow::build()
       m_input.startRecording();
     updateCapture();
   });
+  m_save_capture_button = new QPushButton(tr("Save WAV…"));
+  m_save_capture_button->setEnabled(false);
+  connect(m_save_capture_button, &QPushButton::clicked, this, &MainWindow::exportCapture);
   m_input_level = new QProgressBar;
   m_input_level->setRange(0, 60);
   m_input_level->setTextVisible(false);
@@ -522,6 +527,7 @@ void MainWindow::build()
   capture->addWidget(m_history);
   capture->addWidget(m_freeze);
   capture->addWidget(m_record);
+  capture->addWidget(m_save_capture_button);
   capture->addWidget(m_input_level);
   capture->addWidget(m_input_status, 1);
   root->addWidget(m_capture_strip);
@@ -1235,26 +1241,33 @@ void MainWindow::armInput(bool on)
   if(m_remote.active() || m_input.active() || m_requesting_input)
     return;
 
-#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-  const QMicrophonePermission permission;
-  const auto status = qApp->checkPermission(permission);
-  if(status == Qt::PermissionStatus::Undetermined)
+#ifdef Q_OS_MACOS
+  const auto status = microphonePermission();
+  if(status == MicrophonePermission::Undetermined)
   {
     m_requesting_input = true;
-    qApp->requestPermission(permission, this, [this](const QPermission& result) {
-      m_requesting_input = false;
-      if(result.status() == Qt::PermissionStatus::Granted)
-        armInput(true);
-      else
-        statusBar()->showMessage(tr("Microphone permission was denied."), 8000);
-      updateCapture();
+    requestMicrophonePermission([window = QPointer<MainWindow>(this)](bool granted) {
+      if(!window)
+        return;
+      window->m_requesting_input = false;
+      if(granted && window->isVisible())
+        window->armInput(true);
+      else if(!granted)
+        window->statusBar()->showMessage(tr("Microphone permission was denied."), 8000);
+      window->updateCapture();
     });
     updateCapture();
     return;
   }
-  if(status == Qt::PermissionStatus::Denied)
+  if(status == MicrophonePermission::Denied)
   {
-    statusBar()->showMessage(tr("Allow KRUMB to use the microphone in System Settings."), 8000);
+    QMessageBox dialog(QMessageBox::Information, tr("Microphone access"),
+        tr("Allow Krumb under Privacy & Security → Microphone, then click Arm input again."),
+        QMessageBox::Close, this);
+    auto* settings = dialog.addButton(tr("Open System Settings"), QMessageBox::ActionRole);
+    dialog.exec();
+    if(dialog.clickedButton() == settings)
+      QDesktopServices::openUrl(QUrl(QStringLiteral("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")));
     updateCapture();
     return;
   }
@@ -1277,7 +1290,9 @@ void MainWindow::updateCapture()
   m_arm_input->setChecked(active);
   m_arm_input->setText(active ? tr("Disarm input") : tr("Arm input"));
   m_arm_input->setEnabled(!m_requesting_input);
-  m_export_capture->setEnabled(local && bool(m_capture_raw));
+  const bool canSave = local && !m_input.recording() && bool(m_capture_raw);
+  m_export_capture->setEnabled(canSave);
+  m_save_capture_button->setEnabled(canSave);
   m_record->setEnabled(active);
   m_record->setText(m_input.recording() ? tr("Stop recording") : tr("Record"));
   const double seconds = std::min(double(m_history->currentData().toInt()), m_input.bufferedSeconds());

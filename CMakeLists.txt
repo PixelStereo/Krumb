@@ -40,6 +40,20 @@ target_link_libraries(Krumb PRIVATE
   Qt6::Widgets Qt6::Multimedia
   pxs::oscquery pxs::oscclient pxs::presetview pxs::midi pxs::filterview)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  enable_language(OBJCXX)
+  set_target_properties(Krumb PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
+  target_sources(Krumb PRIVATE src/microphone_mac.mm src/microphone_mac.hpp)
+  find_library(KRUMB_AVFOUNDATION AVFoundation REQUIRED)
+  target_link_libraries(Krumb PRIVATE "${KRUMB_AVFOUNDATION}")
+  if(NOT CMAKE_GENERATOR STREQUAL "Xcode")
+    # Seal Info.plist and give the local app its bundle identity before macOS asks for consent.
+    add_custom_command(TARGET Krumb POST_BUILD
+      COMMAND /usr/bin/codesign --force --sign - "$<TARGET_BUNDLE_DIR:Krumb>"
+      VERBATIM)
+  endif()
+endif()
+
 # What the loader makes of a file: ninja loader_test && ./loader_test file.wav [rate]
 add_executable(loader_test tests/loader_test.cpp src/audio.cpp src/host.cpp
   src/granola/GranolaModel.cpp src/granola/grain.cpp)
