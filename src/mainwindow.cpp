@@ -38,6 +38,11 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
+#include <QProgressBar>
+#include <QUuid>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+#include <QPermissions>
+#endif
 #include <QSaveFile>
 #include <QShortcut>
 #include <QSpinBox>
@@ -102,6 +107,18 @@ MainWindow::MainWindow()
   if(m_osc->start(0, 0))
     m_osc_status->setText(tr("OSC %1 · OSCQuery %2").arg(m_osc->oscPort()).arg(m_osc->httpPort()));
 
+  connect(&m_input, &AudioInput::interrupted, this, [this] {
+    const auto error = m_input.error();
+    armInput(false);
+    statusBar()->showMessage(error, 8000);
+  });
+  connect(&m_input, &AudioInput::recordLimit, this, [this] {
+    finishCapture();
+    statusBar()->showMessage(tr("Recording limit reached. The captured take is ready."), 8000);
+  });
+  connect(&m_loader, &SoundLoader::captureLoaded, this, [this](std::shared_ptr<Sound> sound) {
+    acceptCapture(std::move(sound), false);
+  });
   connect(&m_loader, &SoundLoader::fileLoaded, this, [this](std::shared_ptr<Sound> s) {
     auto lib = std::make_shared<Library>(*m_lib);
     lib->file = std::move(s);
@@ -150,6 +167,7 @@ MainWindow::MainWindow()
       return;
     showSound();
     showPeak();
+    updateCapture();
     m_voices->setText(tr("VOICES  %1 / %2").arg(m_host.headCount()).arg(int(m_host.get(MaxVoices))));
   });
   m_tick.start();
@@ -176,6 +194,7 @@ MainWindow::~MainWindow()
 void MainWindow::closeEvent(QCloseEvent* e)
 {
   releaseComputerKeys();
+  m_input.stop();
   setDrawerOpen(0, false);
   QSettings().setValue("midi/input", m_midi_name);
   e->accept();
@@ -281,8 +300,13 @@ void MainWindow::build()
   file->addSeparator();
   file->addAction(tr("Open sound file…"), this, &MainWindow::chooseFile);
   file->addAction(tr("Open folder of sounds…"), this, &MainWindow::chooseFolder);
+  m_export_capture = file->addAction(tr("Export capture as WAV…"), this, &MainWindow::exportCapture);
+  m_export_capture->setEnabled(false);
   auto* audio = menuBar()->addMenu(tr("Audio"));
   m_audio_settings_action = audio->addAction(tr("Audio and MIDI settings…"), this, &MainWindow::audioSettings);
+  m_arm_input_action = audio->addAction(tr("Arm audio input"));
+  m_arm_input_action->setCheckable(true);
+  connect(m_arm_input_action, &QAction::triggered, this, &MainWindow::armInput);
   auto* engine = menuBar()->addMenu(tr("Engine"));
   m_connect_bela = engine->addAction(tr("Connect to Bela…"), this, &MainWindow::connectBela);
   m_use_local = engine->addAction(tr("Use local engine"), this, [this] { setBelaMode(false); });
@@ -453,6 +477,42 @@ void MainWindow::build()
   srow->addWidget(m_map_chip);
   root->addWidget(top);
   root->addWidget(m_wave, 1);
+
+  m_capture_strip = frame("footer");
+  auto* capture = new QHBoxLayout(m_capture_strip);
+  capture->setContentsMargins(7, 3, 7, 3);
+  m_arm_input = new QPushButton(tr("Arm input"));
+  m_arm_input->setCheckable(true);
+  connect(m_arm_input, &QPushButton::clicked, this, &MainWindow::armInput);
+  m_history = new QComboBox;
+  for(int seconds : {5, 10, 20})
+    m_history->addItem(tr("%1 s").arg(seconds), seconds);
+  m_history->setCurrentIndex(1);
+  m_freeze = new QPushButton(tr("Freeze history"));
+  connect(m_freeze, &QPushButton::clicked, this, [this] {
+    acceptCapture(m_input.recent(m_history->currentData().toInt()));
+  });
+  m_record = new QPushButton(tr("Record"));
+  connect(m_record, &QPushButton::clicked, this, [this] {
+    if(m_input.recording())
+      finishCapture();
+    else
+      m_input.startRecording();
+    updateCapture();
+  });
+  m_input_level = new QProgressBar;
+  m_input_level->setRange(0, 60);
+  m_input_level->setTextVisible(false);
+  m_input_level->setFixedSize(72, 10);
+  m_input_status = new QLabel;
+  capture->addWidget(m_arm_input);
+  capture->addWidget(m_history);
+  capture->addWidget(m_freeze);
+  capture->addWidget(m_record);
+  capture->addWidget(m_input_level);
+  capture->addWidget(m_input_status, 1);
+  root->addWidget(m_capture_strip);
+  m_capture_strip->hide();
 
   // ---- The five cards: dials in a grid of equal cells, then what is a choice or a switch
   const auto toggle = [&](const Def& d) {
@@ -787,7 +847,11 @@ void MainWindow::set(P id, double value, From from)
   if(id == WinMode || id == WinX || id == WinY)
     m_window->set(int(this->value(WinMode)), this->value(WinX), this->value(WinY));
   if(!m_remote.active() && (id == Source || id == FolderIndex))
+  {
     showSound();
+    if(id == Source)
+      updateCapture();
+  }
   updateEnabled();
 }
 
@@ -826,6 +890,7 @@ void MainWindow::setBelaMode(bool active)
   statusBar()->clearMessage();
   if(active)
   {
+    armInput(false);
     m_forward_midi.store(true);
     for(int key = 0; key < 128; ++key)
       m_host.midi(0x80, uint8_t(key), 0);
@@ -848,6 +913,8 @@ void MainWindow::setBelaMode(bool active)
   m_use_local->setEnabled(active);
   m_file_menu->setEnabled(!active);
   m_audio_settings_action->setEnabled(!active);
+  m_arm_input_action->setEnabled(!active);
+  updateCapture();
   m_library_action->setEnabled(!active);
   m_library_chip->setEnabled(!active);
   m_drawer_tabs->setTabEnabled(0, !active);
@@ -1012,6 +1079,16 @@ void MainWindow::audioSettings()
   for(const auto& d : QMediaDevices::audioOutputs())
     device->addItem(d.description(), d.id());
   device->setCurrentIndex(std::max(0, device->findData(m_audio_settings.device)));
+  auto* input = new QComboBox;
+  input->addItem(tr("Default input"), QByteArray{});
+  for(const auto& d : QMediaDevices::audioInputs())
+    input->addItem(d.description(), d.id());
+  if(!m_audio_settings.inputDevice.isEmpty() && input->findData(m_audio_settings.inputDevice) < 0)
+    input->addItem(tr("Unavailable input"), m_audio_settings.inputDevice);
+  input->setCurrentIndex(std::max(0, input->findData(m_audio_settings.inputDevice)));
+  auto* inputChannels = new QSpinBox;
+  inputChannels->setRange(1, 8);
+  inputChannels->setValue(m_audio_settings.inputChannels);
   auto* rate = new QComboBox;
   rate->addItem(tr("Device's"), 0);
   for(int r : {44100, 48000, 88200, 96000, 192000})
@@ -1028,6 +1105,8 @@ void MainWindow::audioSettings()
   form->addRow(tr("Sample rate"), rate);
   form->addRow(tr("Output channels"), channels);
   form->addRow(tr("Buffer"), buffer);
+  form->addRow(tr("Input device"), input);
+  form->addRow(tr("Input channels"), inputChannels);
   QComboBox* midi = nullptr;
   if(pxs::midi::available())
   {
@@ -1048,6 +1127,13 @@ void MainWindow::audioSettings()
     return;
 
   const int before = m_audio->rate();
+  const bool restartInput = m_input.active()
+      && (m_audio_settings.inputDevice != input->currentData().toByteArray()
+          || m_audio_settings.inputChannels != inputChannels->value());
+  if(restartInput)
+    armInput(false);
+  m_audio_settings.inputDevice = input->currentData().toByteArray();
+  m_audio_settings.inputChannels = inputChannels->value();
   m_audio_settings.device = device->currentData().toByteArray();
   m_audio_settings.rate = rate->currentData().toInt();
   m_audio_settings.channels = channels->value();
@@ -1059,12 +1145,115 @@ void MainWindow::audioSettings()
     setLibrary(std::make_shared<Library>(*m_lib));
     reloadSounds();
   }
+  if(restartInput)
+    armInput(true);
   if(midi && midi->currentData().toString() != m_midi_name)
   {
     QMutexLocker lock(&m_midi_lock);
     m_midi_name = midi->currentData().toString();
     QSettings().setValue("midi/input", m_midi_name);
   }
+}
+
+void MainWindow::armInput(bool on)
+{
+  if(!on)
+  {
+    finishCapture();
+    m_input.stop();
+    updateCapture();
+    return;
+  }
+  if(m_remote.active() || m_input.active() || m_requesting_input)
+    return;
+
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+  const QMicrophonePermission permission;
+  const auto status = qApp->checkPermission(permission);
+  if(status == Qt::PermissionStatus::Undetermined)
+  {
+    m_requesting_input = true;
+    qApp->requestPermission(permission, this, [this](const QPermission& result) {
+      m_requesting_input = false;
+      if(result.status() == Qt::PermissionStatus::Granted)
+        armInput(true);
+      else
+        statusBar()->showMessage(tr("Microphone permission was denied."), 8000);
+      updateCapture();
+    });
+    updateCapture();
+    return;
+  }
+  if(status == Qt::PermissionStatus::Denied)
+  {
+    statusBar()->showMessage(tr("Allow KRUMB to use the microphone in System Settings."), 8000);
+    updateCapture();
+    return;
+  }
+#endif
+
+  if(!m_input.start(m_audio_settings))
+    statusBar()->showMessage(m_input.error(), 8000);
+  updateCapture();
+}
+
+void MainWindow::updateCapture()
+{
+  const bool local = !m_remote.active();
+  const bool active = m_input.active();
+  m_capture_strip->setVisible(local && (active || int(m_host.get(Source)) == CaptureSource));
+  m_arm_input_action->setChecked(active);
+  m_arm_input->setChecked(active);
+  m_arm_input->setText(active ? tr("Disarm input") : tr("Arm input"));
+  m_arm_input->setEnabled(!m_requesting_input);
+  m_export_capture->setEnabled(local && bool(m_capture_raw));
+  m_record->setEnabled(active);
+  m_record->setText(m_input.recording() ? tr("Stop recording") : tr("Record"));
+  const double seconds = std::min(double(m_history->currentData().toInt()), m_input.bufferedSeconds());
+  m_freeze->setEnabled(active && seconds > 0.);
+  m_input_status->setText(active ? tr("%1 s in history").arg(seconds, 0, 'f', 1)
+                                : tr("Input is off"));
+  const float peak = m_input.takePeak();
+  m_input_level->setValue(std::clamp(int(60. + 20. * std::log10(std::max(0.001f, peak))), 0, 60));
+}
+
+void MainWindow::acceptCapture(std::shared_ptr<Sound> sound, bool select)
+{
+  if(!sound)
+  {
+    if(select)
+      statusBar()->showMessage(tr("There is no audio to capture yet."), 3000);
+    return;
+  }
+  m_capture_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  if(select)
+    sound->name = tr("Audio capture").toStdString();
+  m_capture_raw = std::move(sound);
+  auto lib = std::make_shared<Library>(*m_lib);
+  lib->capture = soundAtRate(m_capture_raw, m_audio->rate());
+  setLibrary(lib);
+  if(select && !m_remote.active())
+    set(Source, CaptureSource, From::Project);
+  updateCapture();
+}
+
+void MainWindow::finishCapture()
+{
+  if(m_input.recording())
+    acceptCapture(m_input.finishRecording());
+}
+
+void MainWindow::exportCapture()
+{
+  if(!m_capture_raw)
+    return;
+  QString path = QFileDialog::getSaveFileName(this, tr("Export capture"), "Krumb capture.wav", tr("WAV audio (*.wav)"));
+  if(path.isEmpty())
+    return;
+  if(!path.endsWith(".wav", Qt::CaseInsensitive))
+    path += ".wav";
+  if(!writeWave(*m_capture_raw, path))
+    QMessageBox::warning(this, "Krumb", tr("Cannot write %1").arg(path));
 }
 
 // -------------------------------------------------------------- sounds
@@ -1109,6 +1298,8 @@ void MainWindow::reloadSounds()
 void MainWindow::setLibrary(std::shared_ptr<Library> lib)
 {
   const int rate = m_audio->rate() > 0 ? m_audio->rate() : 48000;
+  if(m_capture_raw && (!lib->capture || lib->capture->rate != rate))
+    lib->capture = soundAtRate(m_capture_raw, rate);
   if(!lib->whiteNoise || lib->whiteNoise->rate != rate)
   {
     lib->whiteNoise = makeNoise(false, rate);
@@ -1231,8 +1422,12 @@ void MainWindow::newProject()
     set(d.id, d.def, From::Project);
   m_presets->setPresets({});
   m_map->clear();
+  m_input.stop();
+  m_capture_raw.reset();
+  m_capture_id.clear();
   m_lib = std::make_shared<Library>();
   setLibrary(m_lib);
+  updateCapture();
   setProjectPath({});
 }
 
@@ -1305,6 +1500,13 @@ bool MainWindow::saveProject(bool ask)
     const QString rel = "sounds/" + QFileInfo(QString::fromStdString(m_lib->file->path)).fileName();
     copyTo(QString::fromStdString(m_lib->file->path), rel);
     o["file"] = rel;
+  }
+  if(m_capture_raw)
+  {
+    const QString rel = "sounds/capture-" + m_capture_id + ".wav";
+    if(!QFileInfo::exists(root.filePath(rel)) && !writeWave(*m_capture_raw, root.filePath(rel)))
+      failed << rel;
+    o["capture"] = rel;
   }
   if(!m_lib->folder.empty())
   {
@@ -1387,9 +1589,15 @@ void MainWindow::readProject(const QString& dir)
     presets.push_back(pxs::core::tree::Preset::fromJson(QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact).toStdString()));
   m_presets->setPresets(presets);
 
+  m_input.stop();
+  m_capture_raw.reset();
+  m_capture_id.clear();
   m_lib = std::make_shared<Library>();
   setLibrary(m_lib);
+  updateCapture();
   const QDir root(dir);
+  if(o.contains("capture"))
+    m_loader.loadCapture(root.filePath(o["capture"].toString()), 0);
   if(o.contains("file"))
     loadFile(root.filePath(o["file"].toString()), false);
   // The Source the project saved stays, whenever the folder is read

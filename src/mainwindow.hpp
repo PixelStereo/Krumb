@@ -31,6 +31,7 @@
 class QAction;
 class QPushButton;
 class QTabWidget;
+class QProgressBar;
 
 namespace app
 {
@@ -68,6 +69,11 @@ private:
   void trigger();
   void startAudio();
   void audioSettings();
+  void armInput(bool on);
+  void updateCapture();
+  void acceptCapture(std::shared_ptr<Sound> sound, bool select = true);
+  void finishCapture();
+  void exportCapture();
   void openMidi();
   void fillPresetMenu();
   QWidget* buildMidiPanel();
@@ -107,6 +113,19 @@ private:
   Host m_host;
   std::unique_ptr<AudioOutput> m_audio;
   AudioSettings m_audio_settings;
+  AudioInput m_input;
+  std::shared_ptr<Sound> m_capture_raw;
+  QString m_capture_id;
+  QAction* m_arm_input_action{};
+  QAction* m_export_capture{};
+  QWidget* m_capture_strip{};
+  QPushButton* m_arm_input{};
+  QPushButton* m_freeze{};
+  QPushButton* m_record{};
+  QComboBox* m_history{};
+  QLabel* m_input_status{};
+  QProgressBar* m_input_level{};
+  bool m_requesting_input{};
   QString m_midi_name;
   QMutex m_midi_lock;
   std::unique_ptr<MidiMap> m_map;

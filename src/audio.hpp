@@ -4,15 +4,19 @@
 #include <QAudioDevice>
 #include <QAudioFormat>
 #include <QAudioSink>
+#include <QAudioSource>
 #include <QByteArray>
 #include <QIODevice>
 #include <QObject>
 #include <memory>
+#include <utility>
 
 namespace app
 {
 struct AudioSettings
 {
+  QByteArray inputDevice;
+  int inputChannels{1};
   QByteArray device; // empty: the default output
   int rate{0};       // 0: the device's
   int channels{2};
@@ -51,6 +55,45 @@ private:
 
 std::shared_ptr<Sound> makeNoise(bool pink, int rate);
 
+std::shared_ptr<Sound> soundAtRate(const std::shared_ptr<Sound>& sound, int rate);
+bool writeWave(const Sound& sound, const QString& path);
+
+class AudioInput : public QObject
+{
+  Q_OBJECT
+public:
+  using QObject::QObject;
+  bool start(const AudioSettings& settings);
+  void stop();
+  bool active() const { return bool(m_source); }
+  bool recording() const { return m_recording; }
+  void startRecording();
+  std::shared_ptr<Sound> finishRecording();
+  std::shared_ptr<Sound> recent(int seconds) const;
+  double bufferedSeconds() const;
+  float takePeak() { return std::exchange(m_peak, 0.f); }
+  QString error() const { return m_error; }
+
+signals:
+  void interrupted();
+  void recordLimit();
+
+private:
+  void read();
+  std::shared_ptr<Sound> makeSound(std::size_t start, std::size_t frames, bool recording) const;
+  std::unique_ptr<QAudioSource> m_source;
+  QIODevice* m_stream{};
+  QAudioFormat m_format;
+  QByteArray m_pending;
+  std::vector<float> m_ring, m_take;
+  int m_channels{};
+  std::size_t m_written{};
+  std::size_t m_maxTake{};
+  bool m_recording{};
+  float m_peak{};
+  QString m_error;
+};
+
 //! Decodes sound files (whatever Qt Multimedia reads: WAV, AIFF, MP3, FLAC…)
 //! at \p rate, in all their channels
 class SoundLoader : public QObject
@@ -60,9 +103,11 @@ public:
   explicit SoundLoader(QObject* parent = nullptr) : QObject(parent) { }
   void loadFile(const QString& path, double rate);
   //! Every sound of a folder, in natural order
+  void loadCapture(const QString& path, double rate);
   void loadFolder(const QString& dir, double rate);
   static QStringList extensions();
 signals:
+  void captureLoaded(std::shared_ptr<Sound> sound);
   void fileLoaded(std::shared_ptr<Sound> sound);
   void folderLoaded(QString dir, std::vector<std::shared_ptr<Sound>> sounds);
   void failed(QString message);

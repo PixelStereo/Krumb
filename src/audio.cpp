@@ -4,6 +4,8 @@
 #include <QAudioDecoder>
 #include <QCollator>
 #include <QDir>
+#include <QDataStream>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QMediaDevices>
 #include <QSettings>
@@ -51,6 +53,8 @@ std::shared_ptr<Sound> makeNoise(bool pink, int rate)
 void AudioSettings::load()
 {
   QSettings s;
+  inputDevice = s.value("audio/inputDevice").toByteArray();
+  inputChannels = std::clamp(s.value("audio/inputChannels", 1).toInt(), 1, 8);
   device = s.value("audio/device").toByteArray();
   rate = s.value("audio/rate", 0).toInt();
   channels = s.value("audio/channels", 2).toInt();
@@ -59,6 +63,8 @@ void AudioSettings::load()
 void AudioSettings::save() const
 {
   QSettings s;
+  s.setValue("audio/inputDevice", inputDevice);
+  s.setValue("audio/inputChannels", inputChannels);
   s.setValue("audio/device", device);
   s.setValue("audio/rate", rate);
   s.setValue("audio/channels", channels);
@@ -158,6 +164,222 @@ qint64 AudioOutput::readData(char* data, qint64 maxlen)
   return qint64(frames) * frame_bytes;
 }
 
+std::shared_ptr<Sound> soundAtRate(const std::shared_ptr<Sound>& sound, int rate)
+{
+  if(rate <= 0 || sound->rate == rate)
+    return sound;
+
+  auto result = std::make_shared<Sound>();
+  result->name = sound->name;
+  result->path = sound->path;
+  result->rate = rate;
+  const double step = sound->rate / rate;
+  for(const auto& src : sound->data)
+  {
+    auto& dst = result->data.emplace_back(std::size_t(src.size() / step));
+    for(std::size_t i = 0; i < dst.size(); ++i)
+    {
+      const double x = i * step;
+      const auto a = std::size_t(x);
+      const auto b = std::min(a + 1, src.size() - 1);
+      dst[i] = src[a] + float(x - a) * (src[b] - src[a]);
+    }
+  }
+  result->finish();
+  return result;
+}
+
+bool writeWave(const Sound& sound, const QString& path)
+{
+  const auto channels = quint16(sound.channels());
+  const auto rate = quint32(sound.rate);
+  const auto bytes = quint32(sound.frames() * channels * sizeof(float));
+  QSaveFile file(path);
+  if(!file.open(QIODevice::WriteOnly))
+    return false;
+  QDataStream out(&file);
+  out.setByteOrder(QDataStream::LittleEndian);
+  out.setFloatingPointPrecision(QDataStream::SinglePrecision);
+  // WAVE_FORMAT_IEEE_FLOAT preserves the samples used by the engine.
+  out.writeRawData("RIFF", 4);
+  out << quint32(bytes + 48);
+  out.writeRawData("WAVEfmt ", 8);
+  out << quint32(16) << quint16(3) << channels << rate << quint32(rate * channels * 4)
+      << quint16(channels * 4) << quint16(32);
+  out.writeRawData("fact", 4);
+  out << quint32(4) << quint32(sound.frames());
+  out.writeRawData("data", 4);
+  out << bytes;
+  QByteArray block;
+  QDataStream samples(&block, QIODevice::WriteOnly);
+  samples.setByteOrder(QDataStream::LittleEndian);
+  samples.setFloatingPointPrecision(QDataStream::SinglePrecision);
+  for(std::size_t start = 0; start < sound.frames(); start += 4096)
+  {
+    samples.device()->seek(0);
+    for(std::size_t i = start; i < std::min(start + 4096, sound.frames()); ++i)
+      for(const auto& channel : sound.data)
+        samples << channel[i];
+    if(out.writeRawData(block.constData(), int(samples.device()->pos())) < 0)
+      return false;
+  }
+  return out.status() == QDataStream::Ok && file.commit();
+}
+
+bool AudioInput::start(const AudioSettings& settings)
+{
+  stop();
+  m_error.clear();
+  auto device = QMediaDevices::defaultAudioInput();
+  if(!settings.inputDevice.isEmpty())
+  {
+    device = {};
+    for(const auto& input : QMediaDevices::audioInputs())
+      if(input.id() == settings.inputDevice)
+        device = input;
+  }
+  if(device.isNull())
+  {
+    m_error = tr("Audio input is unavailable");
+    return false;
+  }
+  m_format = device.preferredFormat();
+  auto requested = m_format;
+  requested.setChannelCount(std::clamp(settings.inputChannels, device.minimumChannelCount(),
+                                      device.maximumChannelCount()));
+  if(device.isFormatSupported(requested))
+    m_format = requested;
+
+  if(!m_format.isValid() || m_format.channelCount() < 1)
+  {
+    m_error = tr("Unsupported audio input format");
+    return false;
+  }
+  const int channels = std::min({settings.inputChannels, m_format.channelCount(), 8});
+  m_ring.assign(std::size_t(m_format.sampleRate()) * 20 * channels, 0.f);
+  m_maxTake = std::min(std::size_t(m_format.sampleRate()) * 600 * channels,
+                      std::size_t(128 * 1024 * 1024) / sizeof(float)) / channels * channels;
+  m_written = 0;
+  m_peak = 0.f;
+  m_pending.clear();
+
+  m_source = std::make_unique<QAudioSource>(device, m_format);
+  m_stream = m_source->start();
+  if(!m_stream || m_source->error() != QAudio::NoError)
+  {
+    stop();
+    m_error = tr("Could not start the audio input");
+    return false;
+  }
+  connect(m_stream, &QIODevice::readyRead, this, &AudioInput::read);
+  connect(m_source.get(), &QAudioSource::stateChanged, this, [this](QAudio::State state) {
+    if(m_source && state == QAudio::StoppedState && m_source->error() != QAudio::NoError)
+    {
+      m_error = tr("Audio input interrupted");
+      emit interrupted();
+    }
+  }, Qt::QueuedConnection);
+  m_channels = channels;
+  read();
+  return true;
+}
+
+void AudioInput::stop()
+{
+  if(m_source)
+  {
+    disconnect(m_source.get(), nullptr, this, nullptr);
+    if(m_stream)
+      disconnect(m_stream, nullptr, this, nullptr);
+    m_source->stop();
+  }
+  m_stream = nullptr;
+  m_source.reset();
+  m_pending.clear();
+  m_recording = false;
+  m_take.clear();
+  m_ring.clear();
+  m_written = 0;
+}
+
+void AudioInput::startRecording()
+{
+  if(!active() || m_recording)
+    return;
+  m_take.clear();
+  m_recording = true;
+}
+
+void AudioInput::read()
+{
+  m_pending += m_stream->readAll();
+  const int bytesPerFrame = m_format.bytesPerFrame();
+  const auto frames = m_pending.size() / bytesPerFrame;
+  const int bytesPerSample = m_format.bytesPerSample();
+  for(qsizetype i = 0; i < frames; ++i)
+  {
+    const auto* frame = m_pending.constData() + i * bytesPerFrame;
+    for(int c = 0; c < m_channels; ++c)
+    {
+      const float sample = m_format.normalizedSampleValue(frame + c * bytesPerSample);
+      m_ring[m_written++ % m_ring.size()] = sample;
+      m_peak = std::max(m_peak, std::abs(sample));
+      if(m_recording && m_take.size() < m_maxTake)
+        m_take.push_back(sample);
+    }
+  }
+  m_pending.remove(0, frames * bytesPerFrame);
+  if(m_recording && m_take.size() >= m_maxTake)
+    emit recordLimit();
+}
+
+double AudioInput::bufferedSeconds() const
+{
+  return m_channels && m_format.sampleRate() > 0
+             ? double(std::min(m_written, m_ring.size()) / m_channels) / m_format.sampleRate()
+             : 0.;
+}
+
+std::shared_ptr<Sound> AudioInput::makeSound(std::size_t start, std::size_t frames, bool recording) const
+{
+  if(frames < 8)
+    return {};
+
+  auto sound = std::make_shared<Sound>();
+  sound->rate = m_format.sampleRate();
+  sound->data.resize(m_channels);
+  for(int c = 0; c < m_channels; ++c)
+  {
+    auto& dst = sound->data[c];
+    dst.resize(frames);
+    for(std::size_t i = 0; i < frames; ++i)
+    {
+      const auto index = start + i * m_channels + c;
+      dst[i] = recording ? m_take[index] : m_ring[index % m_ring.size()];
+    }
+  }
+  sound->finish();
+  return sound;
+}
+
+std::shared_ptr<Sound> AudioInput::recent(int seconds) const
+{
+  if(!active())
+    return {};
+  const auto frames = std::min(m_written / m_channels,
+                               std::size_t(std::clamp(seconds, 1, 20)) * m_format.sampleRate());
+  return makeSound(m_written - frames * m_channels, frames, false);
+}
+
+std::shared_ptr<Sound> AudioInput::finishRecording()
+{
+  if(!std::exchange(m_recording, false))
+    return {};
+  auto sound = makeSound(0, m_take.size() / m_channels, true);
+  m_take.clear();
+  return sound;
+}
+
 QStringList SoundLoader::extensions()
 {
   return {"wav", "w64", "aif", "aiff", "aifc", "caf", "flac", "mp3", "ogg", "opus", "m4a"};
@@ -168,7 +390,8 @@ void SoundLoader::decode(
 {
   auto* decoder = new QAudioDecoder(this);
   QAudioFormat f;
-  f.setSampleRate(int(rate));
+  if(rate > 0)
+    f.setSampleRate(int(rate));
   f.setSampleFormat(QAudioFormat::Float);
   decoder->setAudioFormat(f);
   decoder->setSource(QUrl::fromLocalFile(path));
@@ -225,7 +448,9 @@ void SoundLoader::decode(
     else
     {
       // At the rate of the output: the grains read it as it plays
-      if(*source_rate > 0 && *source_rate != int(rate))
+      if(rate <= 0)
+        sound->rate = *source_rate;
+      else if(*source_rate > 0 && *source_rate != int(rate))
       {
         const double ratio = double(*source_rate) / rate;
         for(auto& c : sound->data)
@@ -261,6 +486,14 @@ void SoundLoader::loadFile(const QString& path, double rate)
   decode(path, rate, [this](std::shared_ptr<Sound> s) {
     if(s)
       emit fileLoaded(std::move(s));
+  });
+}
+
+void SoundLoader::loadCapture(const QString& path, double rate)
+{
+  decode(path, rate, [this](std::shared_ptr<Sound> sound) {
+    if(sound)
+      emit captureLoaded(std::move(sound));
   });
 }
 

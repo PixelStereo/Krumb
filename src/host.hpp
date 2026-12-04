@@ -39,7 +39,7 @@ struct Sound
 struct Library
 {
   std::shared_ptr<Sound> file;
-  std::shared_ptr<Sound> whiteNoise, pinkNoise;
+  std::shared_ptr<Sound> whiteNoise, pinkNoise, capture;
   std::shared_ptr<Sound> singleSound(int source) const;
   std::string folderPath;
   std::vector<std::shared_ptr<Sound>> folder;

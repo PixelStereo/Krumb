@@ -27,7 +27,7 @@ void Library::finish()
     v.requested = &s.requested;
     views.push_back(v);
   }
-  for(const auto& sound : {file, whiteNoise, pinkNoise})
+  for(const auto& sound : {file, whiteNoise, pinkNoise, capture})
     if(sound && sound->ptrs.empty())
       sound->finish();
 }
@@ -38,6 +38,8 @@ std::shared_ptr<Sound> Library::singleSound(int source) const
     return whiteNoise;
   if(source == PinkNoiseSource)
     return pinkNoise;
+  if(source == CaptureSource)
+    return capture;
   return file;
 }
 
