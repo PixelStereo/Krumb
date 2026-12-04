@@ -216,7 +216,7 @@ pxs::core::tree::Preset migratePreset(pxs::core::tree::Preset preset, bool expan
       }
     }
   };
-  preset.scope = preset.scope.empty() ? "/" : address(preset.scope);
+  preset.scope = address(preset.scope);
   migrate(preset.values);
   migrate(preset.times);
   migrate(preset.delays);
@@ -501,7 +501,9 @@ void MainWindow::build()
   m_export_capture = file->addAction(tr("Export capture as WAV…"), this, &MainWindow::exportCapture);
   m_export_capture->setEnabled(false);
   auto* audio = menuBar()->addMenu(tr("Audio"));
-  m_audio_settings_action = audio->addAction(tr("Audio and MIDI settings…"), this, &MainWindow::audioSettings);
+  auto* settings = audio->addAction(tr("Settings…"), this, &MainWindow::applicationSettings);
+  settings->setMenuRole(QAction::PreferencesRole);
+  settings->setShortcut(QKeySequence::Preferences);
   m_arm_input_action = audio->addAction(tr("Arm audio input"));
   m_arm_input_action->setCheckable(true);
   connect(m_arm_input_action, &QAction::triggered, this, &MainWindow::armInput);
@@ -610,6 +612,25 @@ void MainWindow::build()
 
   m_presets = new pxs::presetview::PresetView(m_tree, nullptr, this);
   m_presets->setRecaller([this](int index) { return recallPreset(index); });
+  m_presets->setDefaultFade(std::clamp(QSettings().value("presets/defaultFade", 1.).toDouble(), 0., 3600.));
+  std::vector<pxs::presetview::CustomScope> customScopes;
+  const auto savedScopes = QJsonDocument::fromJson(QSettings().value("presets/customScopes").toByteArray()).array();
+  for(const auto item : savedScopes)
+  {
+    const auto scope = item.toObject();
+    pxs::presetview::CustomScope saved{scope.value("id").toString(), scope.value("name").toString(), {}};
+    for(const auto path : scope.value("paths").toArray())
+      saved.paths.append(path.toString());
+    if(!saved.id.isEmpty() && !saved.name.isEmpty())
+      customScopes.push_back(std::move(saved));
+  }
+  m_presets->setCustomScopes(std::move(customScopes));
+  connect(m_presets, &pxs::presetview::PresetView::customScopesChanged, this, [this] {
+    QJsonArray scopes;
+    for(const auto& scope : m_presets->customScopes())
+      scopes.append(QJsonObject{{"id", scope.id}, {"name", scope.name}, {"paths", QJsonArray::fromStringList(scope.paths)}});
+    QSettings().setValue("presets/customScopes", QJsonDocument(scopes).toJson(QJsonDocument::Compact));
+  });
   if(auto* fields = m_presets->inspector()->findChild<QTreeWidget*>())
   {
     fields->header()->resizeSection(0, 250);
@@ -931,6 +952,7 @@ void MainWindow::build()
   bar->addWidget(outputMeters);
   root->addStretch(1);
   root->addWidget(foot);
+  root->addStretch(1);
 
   m_drawer = new QWidget(central);
   m_drawer->setFixedWidth(drawer_w);
@@ -965,11 +987,11 @@ void MainWindow::build()
       setDrawerOpen(2, !m_fx_chip->isChecked());
   });
 
-  auto* keyboard = view->addAction(tr("Play notes with computer keyboard"));
-  keyboard->setCheckable(true);
+  m_computer_keyboard_action = view->addAction(tr("Play notes with computer keyboard"));
+  m_computer_keyboard_action->setCheckable(true);
   m_computer_keyboard = QSettings().value("midi/computerKeyboard", true).toBool();
-  keyboard->setChecked(m_computer_keyboard);
-  connect(keyboard, &QAction::toggled, this, [this](bool enabled) {
+  m_computer_keyboard_action->setChecked(m_computer_keyboard);
+  connect(m_computer_keyboard_action, &QAction::toggled, this, [this](bool enabled) {
     if(!enabled)
       releaseComputerKeys();
     m_computer_keyboard = enabled;
@@ -1121,8 +1143,21 @@ void MainWindow::syncParameterTree()
       const bool integral = !effects && value.isDouble() && std::abs(value.toDouble()) <= std::numeric_limits<int>::max()
                             && std::trunc(value.toDouble()) == value.toDouble()
                             && (route.last() == "channel" || route.last() == "number" || route.last() == "argument");
-      const auto type = value.isBool() ? Type::Bool : value.isString() ? Type::Text : integral ? Type::Int : Type::Float;
+      std::vector<std::string> choices;
+      if(!effects && route.size() == 3 && route.first() == "interactions" && value.isString())
+      {
+        if(route.last() == "source")
+          choices = {"keyboard", "midi", "osc", "internal", "audio", "device"};
+        else if(route.last() == "message")
+          choices = {"cc", "note", "pitch_bend", "program"};
+        else if(route.last() == "takeover")
+          choices = {"jump", "pickup"};
+      }
+      const auto type = !choices.empty() ? Type::Choice : value.isBool() ? Type::Bool
+                      : value.isString() ? Type::Text : integral ? Type::Int : Type::Float;
       auto parameter = std::make_unique<Parameter>(address, route.last().toStdString(), type);
+      if(!choices.empty())
+        parameter->choices(std::move(choices));
       if(value.isDouble() && (!effects || !m_fx_panel->configureField(route, *parameter)))
         parameter->range(-1.e12, 1.e12).unbounded();
       const bool readOnly = effects && route.last() == "kind";
@@ -1412,7 +1447,6 @@ void MainWindow::setBelaMode(bool active)
   m_connect_bela->setEnabled(!active);
   m_use_local->setEnabled(active);
   m_file_menu->setEnabled(!active);
-  m_audio_settings_action->setEnabled(!active);
   m_arm_input_action->setEnabled(!active);
   updateCapture();
   m_library_action->setEnabled(!active);
@@ -1584,15 +1618,39 @@ void MainWindow::onMidiEvent(const InteractionEvent& e)
   }
 }
 
-void MainWindow::audioSettings()
+void MainWindow::applicationSettings()
 {
   QDialog dlg(this);
-  dlg.setWindowTitle(tr("Audio and MIDI"));
-  auto* form = new QFormLayout(&dlg);
+  dlg.setWindowTitle(tr("Krumb Settings"));
+  auto* layout = new QVBoxLayout(&dlg);
+  auto* tabs = new QTabWidget;
+  layout->addWidget(tabs);
+  auto* audioPage = new QWidget;
+  auto* form = new QFormLayout(audioPage);
+  tabs->addTab(audioPage, tr("Audio"));
+  tabs->setTabEnabled(0, !m_remote.active());
+  auto* midiPage = new QWidget;
+  auto* midiForm = new QFormLayout(midiPage);
+  tabs->addTab(midiPage, tr("MIDI"));
+  auto* presetsPage = new QWidget;
+  auto* presetsForm = new QFormLayout(presetsPage);
+  tabs->addTab(presetsPage, tr("Presets"));
+  auto* fade = new QDoubleSpinBox;
+  fade->setRange(0., 3600.);
+  fade->setDecimals(3);
+  fade->setSingleStep(0.1);
+  fade->setSuffix(tr(" s"));
+  fade->setValue(QSettings().value("presets/defaultFade", 1.).toDouble());
+  presetsForm->addRow(tr("Default preset fade"), fade);
+  auto* keyboard = new QCheckBox(tr("Play notes with computer keyboard"));
+  keyboard->setChecked(m_computer_keyboard);
+  midiForm->addRow(keyboard);
   auto* device = new QComboBox;
   device->addItem(tr("Default output"), QByteArray{});
   for(const auto& d : QMediaDevices::audioOutputs())
     device->addItem(d.description(), d.id());
+  if(!m_audio_settings.device.isEmpty() && device->findData(m_audio_settings.device) < 0)
+    device->addItem(tr("Unavailable output"), m_audio_settings.device);
   device->setCurrentIndex(std::max(0, device->findData(m_audio_settings.device)));
   auto* input = new QComboBox;
   input->addItem(tr("Default input"), QByteArray{});
@@ -1645,18 +1703,38 @@ void MainWindow::audioSettings()
     midi->addItem(tr("None"), QString{});
     for(const auto& n : pxs::midi::inputNames())
       midi->addItem(n, n);
+    if(!m_midi_name.isEmpty() && midi->findData(m_midi_name) < 0)
+      midi->addItem(tr("%1 (unavailable)").arg(m_midi_name), m_midi_name);
     midi->setCurrentIndex(std::max(0, midi->findData(m_midi_name)));
-    form->addRow(tr("MIDI input"), midi);
+    midiForm->addRow(tr("MIDI input"), midi);
   }
   else
-    form->addRow(tr("MIDI input"), new QLabel(tr("not available in this build")));
+    midiForm->addRow(tr("MIDI input"), new QLabel(tr("Not available in this build")));
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
   connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-  form->addRow(buttons);
+  layout->addWidget(buttons);
   if(dlg.exec() != QDialog::Accepted)
     return;
 
+  QSettings().setValue("presets/defaultFade", fade->value());
+  m_presets->setDefaultFade(fade->value());
+  m_computer_keyboard_action->setChecked(keyboard->isChecked());
+  if(midi && midi->currentData().toString() != m_midi_name)
+  {
+    QMutexLocker lock(&m_midi_lock);
+    m_midi_name = midi->currentData().toString();
+    QSettings().setValue("midi/input", m_midi_name);
+  }
+
+  if(m_remote.active()
+     || (m_audio_settings.device == device->currentData().toByteArray()
+         && m_audio_settings.inputDevice == input->currentData().toByteArray()
+         && m_audio_settings.inputChannels == inputChannels->value()
+         && m_audio_settings.rate == rate->currentData().toInt()
+         && m_audio_settings.channels == channels->value()
+         && m_audio_settings.bufferMs == buffer->value()))
+    return;
   const int outputCount = std::min(channels->value(), std::max(1, selectedOutput().maximumChannelCount()));
   if(!m_fx_panel->supportsOutputCount(outputCount))
   {
@@ -1687,12 +1765,6 @@ void MainWindow::audioSettings()
   m_fx_panel->refresh();
   if(restartInput)
     armInput(true);
-  if(midi && midi->currentData().toString() != m_midi_name)
-  {
-    QMutexLocker lock(&m_midi_lock);
-    m_midi_name = midi->currentData().toString();
-    QSettings().setValue("midi/input", m_midi_name);
-  }
 }
 
 void MainWindow::armInput(bool on)

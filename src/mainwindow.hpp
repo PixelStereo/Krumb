@@ -78,7 +78,7 @@ private:
   double value(P id) const;
   void trigger();
   void startAudio();
-  void audioSettings();
+  void applicationSettings();
   void armInput(bool on);
   void updateCapture();
   void acceptCapture(std::shared_ptr<Sound> sound, bool select = true);
@@ -122,7 +122,7 @@ private:
   QAction* m_use_local{};
   QAction* m_file_menu{};
   QAction* m_relink_media{};
-  QAction* m_audio_settings_action{};
+  QAction* m_computer_keyboard_action{};
   QAction* m_library_action{};
   Host m_host;
   std::unique_ptr<AudioOutput> m_audio;
