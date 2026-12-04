@@ -3,6 +3,7 @@
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
 <key>CFBundleIdentifier</key><string>com.pixelstereo.krumb</string>
+<key>CFBundleIconFile</key><string>krumb</string>
 <key>CFBundleName</key><string>Krumb</string>
 <key>CFBundleDisplayName</key><string>@KRUMB_APP_NAME@</string>
 <key>CFBundleVersion</key><string>@PROJECT_VERSION@</string>

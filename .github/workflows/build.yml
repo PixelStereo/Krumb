@@ -156,15 +156,7 @@ jobs:
           Categories=AudioVideo;Audio;
           DESKTOP
           sed -i 's/^ *//' Krumb.desktop
-          # A plain icon until the application has its own artwork
-          python3 - <<'PY'
-          import struct, zlib
-          def png(w, h, rgb):
-              raw = b''.join(b'\x00' + bytes(rgb) * w for _ in range(h))
-              def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
-              return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
-          open('krumb.png', 'wb').write(png(256, 256, (242, 183, 5)))
-          PY
+          cp packaging/krumb.png krumb.png
           cp "build/$app_name" build/krumb
           export QMAKE=/usr/lib/qt6/bin/qmake6
           export EXTRA_QT_PLUGINS="multimedia"

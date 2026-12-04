@@ -1,9 +1,13 @@
 #include "mainwindow.hpp"
 
+#include "logo.hpp"
+
 #include <pxs/core/tree/parameter.h>
 #include <pxs/core/tree/preset.h>
-#include <pxs/FoldBox.h>
 #include <pxs/RangeKnob.h>
+#include <pxs/Theme.h>
+#include <SliderField.h>
+#include <pxs/FilterEditor.h>
 
 #include <QAction>
 #include <QApplication>
@@ -14,10 +18,12 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
-#include <QDockWidget>
+#include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QFrame>
+#include <QPainter>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -36,6 +42,14 @@
 #include <QShortcut>
 #include <QSpinBox>
 #include <QStatusBar>
+#include <QTabWidget>
+#include <QListWidget>
+#include <QScrollArea>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QToolTip>
+#include <QScreen>
+#include <QKeyEvent>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -48,25 +62,12 @@ namespace
 QStringList split(const char* s) { return s ? QString(s).split(',') : QStringList{}; }
 QString path(const Def& d) { return QStringLiteral("/krumb/") + d.address; }
 
-// The computer keyboard as a piano: a row of keys from C4
-// The Deviation of a control is the spread ring of its dial, not a dial of its own
-P deviationOf(P id)
-{
-  switch(id)
-  {
-    case Density: return DensityDev;
-    case Position: return PositionDev;
-    case Duration: return DurationDev;
-    case Rate: return RateDev;
-    case Gain: return GainDev;
-    default: return Count;
-  }
-}
 bool isDeviation(P id)
 {
-  return id == DensityDev || id == PositionDev || id == DurationDev || id == RateDev || id == GainDev;
+  return std::any_of(std::begin(defs), std::end(defs), [id](const Def& d) { return deviationOf(d.id) == id; });
 }
 
+// The computer keyboard as a piano, starting at C4.
 int noteOfKey(int key)
 {
   static const QList<int> keys = {Qt::Key_A, Qt::Key_W, Qt::Key_S, Qt::Key_E, Qt::Key_D, Qt::Key_F,
@@ -83,6 +84,10 @@ MainWindow::MainWindow()
 
   m_audio = std::make_unique<AudioOutput>(m_host);
   m_osc = std::make_unique<pxs::OscService>(&m_tree, "Krumb", this);
+  m_map = std::make_unique<MidiMap>(MidiMap::Io{
+      [this](P id) { return value(id); },
+      [this](P id, double v) { set(id, v, From::Mapping); },
+      [this] { trigger(); }});
 
   build();
   declare();
@@ -131,19 +136,29 @@ MainWindow::MainWindow()
 
   connect(&m_timer, &QTimer::timeout, this, [this] {
     m_host.collect();
+    m_map->tick(std::min(0.1, double(m_tick.restart()) / 1000.));
+    if(m_map_selected && m_map_chip->isChecked())
+    {
+      InteractionTelemetry t;
+      if(m_map->telemetry(m_map_selected, &t))
+        m_filters->setTrace(true, t.input, t.stages);
+    }
     if(m_remote.active())
       return;
     showSound();
     m_wave->sync();
     showPeak();
-    m_voices->setText(tr("Voices %1 / %2").arg(m_host.headCount()).arg(int(m_host.get(MaxVoices))));
+    m_voices->setText(tr("VOICES  %1 / %2").arg(m_host.headCount()).arg(int(m_host.get(MaxVoices))));
   });
+  m_tick.start();
+  qApp->installEventFilter(this);
   m_timer.start(33);
 }
 
 MainWindow::~MainWindow()
 {
-  m_midi.reset();
+  qApp->removeEventFilter(this);
+  m_map->setWanted(false);
   m_remote.close();
   m_osc->stop();
   m_audio->stop();
@@ -151,11 +166,100 @@ MainWindow::~MainWindow()
 
 void MainWindow::closeEvent(QCloseEvent* e)
 {
+  m_drawer->hide();
   QSettings().setValue("midi/input", m_midi_name);
   e->accept();
 }
 
 // ------------------------------------------------------------------ UI
+namespace
+{
+// The width of a cell of controls
+constexpr int cell_w = 80;
+constexpr int field_h = 26;
+constexpr int dial_px = 44;
+constexpr int drawer_w = 356;
+
+class ControlDial final : public pxs::RangeKnob
+{
+public:
+  ControlDial(const app::Def& d, bool withSpread)
+      : pxs::RangeKnob(d.label), m_skew(d.skew)
+  {
+    setRange(d.min, d.max);
+    setSkew(d.skew);
+    setDecimals(d.decimals);
+    setSuffix(QString::fromUtf8(unitOf(d.id)));
+    setDefault(d.def);
+    setValue(d.def);
+    setDialSize(dial_px);
+    setSpreadEnabled(withSpread);
+
+    // Keep the number fields centred on the dial, including while editing.
+    const auto fields = findChildren<SliderField*>(Qt::FindDirectChildrenOnly);
+    for(auto* field : fields)
+    {
+      field->setCompact(true);
+      field->findChild<QDoubleSpinBox*>()->setAlignment(Qt::AlignCenter);
+    }
+    if(withSpread)
+    {
+      m_spreadField = fields.last();
+      m_spreadField->setFixedWidth(88);
+      auto* spin = m_spreadField->findChild<QDoubleSpinBox*>();
+      spin->setPrefix(tr("Spread "));
+      spin->setObjectName("spreadValue");
+      spin->setAccessibleName(tr("Spread"));
+    }
+  }
+
+  bool isSpreadField(const QWidget* widget) const
+  {
+    return m_spreadField && (widget == m_spreadField || m_spreadField->isAncestorOf(widget));
+  }
+
+  QSize sizeHint() const override { return layout()->sizeHint(); }
+
+protected:
+  void paintEvent(QPaintEvent* event) override
+  {
+    pxs::RangeKnob::paintEvent(event);
+    if(!hasSpread() || spread() <= 0.)
+      return;
+
+    const double n = std::pow((value() - minimum()) / (maximum() - minimum()), 1. / m_skew);
+    const double lo = std::max(0., n - spread());
+    const double hi = std::min(1., n + spread());
+    const auto* caption = findChild<QLabel*>("caption");
+    const QRectF ring((width() - dial_px) / 2. + 2, caption->geometry().bottom() + 5, dial_px - 4, dial_px - 4);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setOpacity(isEnabled() ? 1. : 0.35);
+    p.setPen(QPen(pxs::current().fill, 2.8, Qt::SolidLine, Qt::RoundCap));
+    p.drawArc(ring, qRound((225 - 270 * lo) * 16), qRound(-270 * (hi - lo) * 16));
+  }
+
+private:
+  double m_skew;
+  SliderField* m_spreadField{};
+};
+
+QFrame* frame(const char* name)
+{
+  auto* f = new QFrame;
+  f->setObjectName(name);
+  return f;
+}
+QFrame* separator()
+{
+  auto* f = new QFrame;
+  f->setObjectName("sep");
+  f->setFixedWidth(1);
+  f->setFixedHeight(22);
+  return f;
+}
+}
+
 void MainWindow::build()
 {
   auto* file = menuBar()->addMenu(tr("File"));
@@ -176,209 +280,400 @@ void MainWindow::build()
 
   auto* central = new QWidget;
   auto* root = new QVBoxLayout(central);
+  root->setContentsMargins(6, 6, 6, 6);
+  root->setSpacing(5);
   setCentralWidget(central);
 
-  // The Sound row
-  auto* sound = new QGroupBox(tr("Sound"));
-  sound->setObjectName("section");
-  auto* srow = new QHBoxLayout(sound);
-  auto* openFile = new QPushButton(tr("Open file…"));
-  connect(openFile, &QPushButton::clicked, this, &MainWindow::chooseFile);
-  auto* openFolder = new QPushButton(tr("Open folder…"));
-  connect(openFolder, &QPushButton::clicked, this, &MainWindow::chooseFolder);
-  m_open_file = openFile;
-  m_open_folder = openFolder;
-  srow->addWidget(openFile);
-  srow->addWidget(openFolder);
-
   m_wave = new WaveformView(m_host);
-  m_wave->setMinimumHeight(240); // room for the curves of the deviations above and below
+  m_wave->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   connect(m_wave, &WaveformView::valueEdited, this, [this](int p, double v) { set(P(p), v, From::Panel); });
 
-  const auto addChoice = [&](QBoxLayout* into, const Def& d) {
-    auto* box = new QVBoxLayout;
-    auto* cap = new QLabel(d.label);
+  // A caption over a widget, the caption being what updateEnabled greys with it
+  const auto captioned = [&](QWidget* w, const QString& text, P id, Qt::Alignment align = Qt::AlignLeft) {
+    auto* box = new QWidget;
+    auto* l = new QVBoxLayout(box);
+    l->setContentsMargins(0, 0, 0, 0);
+    l->setSpacing(2);
+    auto* cap = new QLabel(text);
     cap->setObjectName("caption");
+    cap->setAlignment(align);
+    cap->setCursor(Qt::PointingHandCursor);
+    cap->setToolTip(tr("Click to go back to the default value"));
+    l->addWidget(cap);
+    l->addWidget(w, 0, align);
+    m_caption[id] = cap;
+    return box;
+  };
+  const auto addChoice = [&](const Def& d) {
     auto* c = new ChoiceField(split(d.labels));
     c->setToolTip(d.help);
     c->setIndex(int(d.def));
+    c->setFixedHeight(field_h);
     const P id = d.id;
     connect(c, &ChoiceField::activated, this, [this, id](int i) { set(id, i, From::Panel); });
     m_refresh[id] = [c](double v) { c->setIndex(int(v)); };
     m_widget[id] = c;
-    m_caption[id] = cap;
-    box->addWidget(cap);
-    box->addWidget(c);
-    into->addLayout(box);
+    return c;
   };
-  const auto addKnob = [&](const Def& d, bool dial) {
-    auto* k = new Knob(d.label, d.min, d.max, d.def, d.decimals, d.skew, dial, QString::fromUtf8(unitOf(d.id)));
+  // A whole number is a readout; a float is a dial, the same one with or without its spread
+  const auto addNumber = [&](const Def& d, bool compact) {
+    auto* k = new NumberBox(d.min, d.max, d.def, compact);
     k->setToolTip(d.help);
     const P id = d.id;
-    connect(k, &Knob::edited, this, [this, id](double v) { set(id, v, From::Panel); });
+    connect(k, &NumberBox::edited, this, [this, id](double v) { set(id, v, From::Panel); });
     m_refresh[id] = [k](double v) { k->setValue(v); };
     m_widget[id] = k;
     return k;
   };
-
-  const auto addRange = [&](const Def& d, const Def& dev) {
-    auto* k = new pxs::RangeKnob(d.label);
-    k->setRange(d.min, d.max);
-    k->setSkew(d.skew);
-    k->setDecimals(d.decimals);
-    k->setSuffix(QString::fromUtf8(unitOf(d.id)));
-    k->setDefault(d.def);
-    k->setValue(d.def);
-    k->setSpreadEnabled(true);
-    k->setSpread(dev.def);
-    k->setToolTip(QStringLiteral("%1\n%2 (Alt + drag the dial)").arg(d.help, dev.help));
-    const P id = d.id, did = dev.id;
+  const auto addRange = [&](const Def& d, const Def* dev) {
+    auto* k = new ControlDial(d, dev != nullptr);
+    if(auto* cap = k->findChild<QLabel*>())
+    {
+      cap->setCursor(Qt::PointingHandCursor);
+      cap->setToolTip(tr("Click to go back to the default value"));
+    }
+    const P id = d.id;
     connect(k, &pxs::RangeKnob::valueEdited, this, [this, id](double v) { set(id, v, From::Panel); });
-    connect(k, &pxs::RangeKnob::spreadEdited, this, [this, did](double v) { set(did, v, From::Panel); });
     m_refresh[id] = [k](double v) { k->setValue(v); };
-    m_refresh[did] = [k](double v) { k->setSpread(v); };
-    m_widget[id] = m_widget[did] = k;
+    m_widget[id] = k;
+    if(dev)
+    {
+      k->setSpread(dev->def);
+      k->setToolTip(QStringLiteral("%1\n%2 (Alt + drag the dial)").arg(d.help, dev->help));
+      const P did = dev->id;
+      connect(k, &pxs::RangeKnob::spreadEdited, this, [this, did](double v) { set(did, v, From::Panel); });
+      m_refresh[did] = [k](double v) { k->setSpread(v); };
+    }
+    else
+      k->setToolTip(d.help);
     return k;
   };
-
-  addChoice(srow, defs[Source]);
+  // ---- The row over the waveform: the mark, the presets, MIDI, where the sound comes from
+  auto* top = frame("topbar");
+  auto* srow = new QHBoxLayout(top);
+  srow->setContentsMargins(7, 4, 7, 4);
+  srow->setSpacing(6);
+  auto* mark = new QLabel;
   {
-    auto* box = new QVBoxLayout;
-    auto* cap = new QLabel(tr("Sound in folder"));
-    cap->setObjectName("caption");
-    m_files = new QComboBox;
-    m_files->setMinimumWidth(160);
-    connect(m_files, &QComboBox::activated, this, [this](int i) { set(FolderIndex, i, From::Panel); });
-    m_widget[FolderIndex] = m_files;
-    m_caption[FolderIndex] = cap;
-    box->addWidget(cap);
-    box->addWidget(m_files);
-    srow->addLayout(box);
-    m_refresh[FolderIndex] = [this](double v) {
-      QSignalBlocker b(m_files);
-      m_files->setCurrentIndex(int(v));
-    };
+    const qreal dpr = devicePixelRatioF();
+    QPixmap px(QSize(46, 28) * dpr);
+    px.setDevicePixelRatio(dpr);
+    px.fill(Qt::transparent);
+    QPainter p(&px);
+    paintLogo(p, QRectF(0, 0, 46, 28));
+    mark->setPixmap(px);
   }
-  addChoice(srow, defs[SoundOrder]);
-  addChoice(srow, defs[ScanFolder]);
-  srow->addWidget(addKnob(defs[SrcChannels], false));
-  srow->addWidget(addKnob(defs[ChannelOffset], false));
-  srow->addStretch();
-  auto* presetsButton = new QPushButton(tr("Presets"));
-  m_preset_button = presetsButton;
-  presetsButton->setProperty("role", "chip");
-  presetsButton->setCheckable(true);
-  presetsButton->setToolTip(tr("Show or hide the library of presets"));
-  srow->addWidget(presetsButton, 0, Qt::AlignBottom);
-  root->addWidget(sound);
+  srow->addWidget(mark);
+  srow->addWidget(separator());
+
+  m_presets = new pxs::presetview::PresetView(m_tree);
+  m_preset_button = new QToolButton;
+  m_preset_button->setText(tr("Presets"));
+  m_preset_button->setPopupMode(QToolButton::InstantPopup);
+  m_preset_button->setFixedHeight(field_h);
+  m_preset_button->setFont(QApplication::font());
+  m_preset_button->setFixedWidth(112);
+  m_preset_button->setToolTip(tr("Recall a preset, update the one that is current, or keep the sound as a new one"));
+  m_preset_menu = new QMenu(m_preset_button);
+  m_preset_button->setMenu(m_preset_menu);
+  connect(m_preset_menu, &QMenu::aboutToShow, this, &MainWindow::fillPresetMenu);
+  connect(m_presets, &pxs::presetview::PresetView::presetRecalled, this, [this](int, const QString& name) {
+    const int room = m_preset_button->width() - 18;
+    m_preset_button->setText(m_preset_button->fontMetrics().elidedText(name, Qt::ElideRight, room));
+  });
+  srow->addWidget(m_preset_button);
+
+  m_learn = new QPushButton(tr("MIDI learn"));
+  m_learn->setObjectName("learn");
+  m_learn->setCheckable(true);
+  m_learn->setFixedHeight(field_h);
+  m_learn->setToolTip(tr("Click, then click a control, then move a controller: it drives that control (Esc cancels)"));
+  srow->addWidget(m_learn);
+  srow->addWidget(separator());
+
+  {
+    auto* c = addChoice(defs[Source]);
+    c->setMinimumWidth(100);
+    srow->addWidget(captioned(c, defs[Source].label, Source));
+  }
+  m_files = new QComboBox;
+  m_files->setMinimumWidth(90);
+  m_files->setFixedHeight(field_h);
+  m_files->setToolTip(defs[FolderIndex].help);
+  connect(m_files, &QComboBox::activated, this, [this](int i) { set(FolderIndex, i, From::Panel); });
+  m_widget[FolderIndex] = m_files;
+  m_refresh[FolderIndex] = [this](double v) {
+    QSignalBlocker b(m_files);
+    m_files->setCurrentIndex(int(v));
+  };
+  m_files->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  {
+    auto* cb = captioned(m_files, tr("Sound in folder"), FolderIndex);
+    cb->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    cb->layout()->setAlignment(m_files, Qt::Alignment{});
+    srow->addWidget(cb, 1);
+  }
+  {
+    auto* c = addChoice(defs[SoundOrder]);
+    c->setMinimumWidth(120);
+    srow->addWidget(captioned(c, defs[SoundOrder].label, SoundOrder));
+  }
+  {
+    auto* c = addChoice(defs[ScanFolder]);
+    c->setMinimumWidth(100);
+    srow->addWidget(captioned(c, defs[ScanFolder].label, ScanFolder));
+  }
+  srow->addWidget(captioned(addNumber(defs[SrcChannels], true), defs[SrcChannels].label, SrcChannels));
+  srow->addWidget(captioned(addNumber(defs[ChannelOffset], true), defs[ChannelOffset].label, ChannelOffset));
+  srow->addWidget(separator());
+  m_library_chip = new QPushButton(tr("Library"));
+  m_library_chip->setCheckable(true);
+  m_library_chip->setFixedHeight(field_h);
+  m_library_chip->setToolTip(tr("Show or hide the library of presets (Cmd P)"));
+  m_map_chip = new QPushButton(tr("Mapping"));
+  m_map_chip->setCheckable(true);
+  m_map_chip->setFixedHeight(field_h);
+  m_map_chip->setToolTip(tr("Show or hide the list of MIDI mappings, and their filters (Cmd M)"));
+  srow->addWidget(m_library_chip);
+  srow->addWidget(m_map_chip);
+  root->addWidget(top);
   root->addWidget(m_wave, 1);
 
-  // The five panels
-  auto* sections = new QHBoxLayout;
-  root->addLayout(sections);
+  // ---- The five cards: dials in a grid of equal cells, then what is a choice or a switch
+  const auto toggle = [&](const Def& d) {
+    auto* b = new QPushButton(d.label);
+    b->setObjectName("toggle");
+    b->setCheckable(true);
+    b->setChecked(d.def > 0.5);
+    b->setToolTip(d.help);
+    b->setFixedHeight(field_h);
+    b->setCursor(Qt::PointingHandCursor);
+    const P id = d.id;
+    connect(b, &QPushButton::toggled, this, [this, id](bool on) { set(id, on ? 1. : 0., From::Panel); });
+    m_refresh[id] = [b](double v) { QSignalBlocker blk(b); b->setChecked(v > 0.5); };
+    m_widget[id] = b;
+    return b;
+  };
+
+  auto* cards = new QGridLayout;
+  cards->setSpacing(5);
+  root->addLayout(cards);
   const char* order[] = {"Play", "Grain", "Pitch", "Output", "Window"};
   for(const char* name : order)
   {
-    auto* box = new pxs::FoldBox(name); // a click on its title folds it away
+    auto* box = new QGroupBox(QString(name).toUpper());
     box->setObjectName("section");
     if(QString(name) == "Window")
       box->setMinimumWidth(170);
-    auto* grid = new QGridLayout(box);
-    grid->setSpacing(2);
-    int col = 0, row = 0, extra = 100;
+    auto* col = new QVBoxLayout(box);
+    col->setContentsMargins(5, 4, 5, 5);
+    col->setSpacing(3);
+    auto* grid = new QGridLayout;
+    grid->setHorizontalSpacing(2);
+    grid->setVerticalSpacing(3);
+    col->addLayout(grid);
+    auto* footer = new QGridLayout; // the choices, then the switches
+    footer->setVerticalSpacing(3);
+    footer->setHorizontalSpacing(4);
+    col->addLayout(footer);
+    int n = 0, frow = 0, tcol = 0;
     for(const Def& d : defs)
     {
       if(QString(d.section) != name || (d.id == WinX || d.id == WinY) || isDeviation(d.id))
         continue;
-      const P id = d.id;
       if(d.kind == Kind::Float || d.kind == Kind::Int)
       {
-        const P dev = deviationOf(d.id);
-        grid->addWidget(dev != Count ? static_cast<QWidget*>(addRange(d, defs[dev])) : addKnob(d, d.kind == Kind::Float), row, col, Qt::AlignTop);
-        if(++col == 3)
-          col = 0, row++;
+        QWidget* w;
+        if(d.kind == Kind::Int)
+          w = captioned(addNumber(d, false), d.label, d.id, Qt::AlignHCenter);
+        else
+        {
+          const P dev = deviationOf(d.id);
+          w = addRange(d, dev != Count ? &defs[dev] : nullptr);
+        }
+        w->setMinimumWidth(cell_w);
+        grid->addWidget(w, n / 3, n % 3, Qt::AlignHCenter | Qt::AlignTop);
+        n++;
       }
       else if(d.kind == Kind::Bool)
-      {
-        auto* c = new QCheckBox(d.label);
-        c->setToolTip(d.help);
-        c->setChecked(d.def > 0.5);
-        connect(c, &QCheckBox::toggled, this, [this, id](bool on) { set(id, on ? 1. : 0., From::Panel); });
-        m_refresh[id] = [c](double v) { QSignalBlocker b(c); c->setChecked(v > 0.5); };
-        m_widget[id] = c;
-        grid->addWidget(c, extra++, 0, 1, 3);
-      }
+        footer->addWidget(toggle(d), 100, tcol++ % 2, 1, 1);
       else
       {
-        auto* c = new ChoiceField(split(d.labels));
-        c->setToolTip(d.help);
-        c->setIndex(int(d.def));
-        connect(c, &ChoiceField::activated, this, [this, id](int i) { set(id, i, From::Panel); });
-        m_refresh[id] = [c](double v) { c->setIndex(int(v)); };
-        auto* cap = new QLabel(d.label);
-        cap->setObjectName("caption");
-        m_widget[id] = c;
-        m_caption[id] = cap;
-        grid->addWidget(cap, extra++, 0, 1, 3);
-        grid->addWidget(c, extra++, 0, 1, 3);
+        auto* c = addChoice(d);
+        auto* w = captioned(c, d.label, d.id);
+        c->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        w->layout()->setAlignment(c, Qt::Alignment{});
+        footer->addWidget(w, frow++, 0, 1, 2);
       }
     }
-    if(QString(name) == "Play")
-    {
-      auto* trig = new QPushButton(tr("Trigger"));
-      trig->setToolTip(tr("Plays one grain each time it is pressed"));
-      connect(trig, &QPushButton::pressed, this, &MainWindow::trigger);
-      grid->addWidget(trig, extra++, 0, 1, 3);
-    }
+    for(int c = 0; c < 3; c++)
+      grid->setColumnStretch(c, 1);
     if(QString(name) == "Window")
     {
       m_window = new WindowView;
+      m_window->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
       connect(m_window, &WindowView::edited, this, [this](double x, double y) {
         set(WinX, x, From::Panel);
         set(WinY, y, From::Panel);
       });
-      grid->addWidget(m_window, extra++, 0, 1, 3);
+      col->addWidget(m_window, 1);
     }
-    grid->setRowStretch(999, 1);
-    sections->addWidget(box, name == QString("Window") ? 0 : 1, Qt::AlignTop);
+    else
+      col->addStretch(1);
+    // Where each card sits: Pitch over Output share a column
+    if(QString(name) == "Play")
+      cards->addWidget(box, 0, 0, 2, 1);
+    else if(QString(name) == "Grain")
+      cards->addWidget(box, 0, 1, 2, 1);
+    else if(QString(name) == "Pitch")
+      cards->addWidget(box, 0, 2);
+    else if(QString(name) == "Output")
+      cards->addWidget(box, 1, 2);
+    else
+      cards->addWidget(box, 0, 3, 2, 1);
   }
+  cards->setColumnStretch(0, 3);
+  cards->setColumnStretch(1, 3);
+  cards->setColumnStretch(2, 3);
+  cards->setColumnStretch(3, 2);
 
   m_status = new QLabel;
   m_osc_status = new QLabel;
-  m_meter = new LevelMeter;
-  m_meter->setToolTip(tr("Output level, -60 dB to full scale; the end goes red when it went past and was cut"));
   statusBar()->addWidget(m_status, 1);
+  statusBar()->addPermanentWidget(m_osc_status);
+  statusBar()->setSizeGripEnabled(false);
 
-  // The bottom bar: a keyboard to play with, how many voices, the level
-  auto* bar = new QHBoxLayout;
+  // ---- The foot: trigger, a keyboard to play with, voices and level
+  auto* foot = frame("footer");
+  auto* bar = new QHBoxLayout(foot);
+  bar->setContentsMargins(7, 4, 7, 4);
+  bar->setSpacing(7);
+  auto* trig = new QPushButton(tr("TRIGGER"));
+  trig->setObjectName("trigger");
+  trig->setFixedSize(92, 46);
+  trig->setToolTip(tr("Plays one grain each time it is pressed"));
+  connect(trig, &QPushButton::pressed, this, &MainWindow::trigger);
+  m_trigger = trig;
   m_keys = new KeyboardStrip;
   m_keys->setToolTip(tr("Click, or use the computer's keys: A W S E D F T G Y H U J K"));
+  m_keys->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   connect(m_keys, &KeyboardStrip::pressed, this, [this](int n) { note(n, 100); });
   connect(m_keys, &KeyboardStrip::released, this, [this](int n) { note(n, 0); });
   m_voices = new QLabel;
-  m_voices->setObjectName("caption");
-  bar->addWidget(m_keys);
-  bar->addStretch();
-  bar->addWidget(m_voices);
-  bar->addWidget(m_meter);
-  root->addLayout(bar);
-  statusBar()->addPermanentWidget(m_osc_status);
+  m_voices->setObjectName("stat");
+  m_meter = new LevelMeter;
+  m_meter->setToolTip(tr("Output level, -60 dB to full scale; the end goes red when it went past and was cut"));
+  auto* level = new QVBoxLayout;
+  level->setSpacing(2);
+  level->addWidget(m_voices);
+  level->addWidget(m_meter);
+  bar->addWidget(trig);
+  bar->addWidget(m_keys, 3);
+  bar->addWidget(separator());
+  bar->addLayout(level, 2);
+  root->addWidget(foot);
 
-  // The presets: pxs's library, with its fade time in seconds, over the tree
-  m_presets = new pxs::presetview::PresetView(m_tree);
-  auto* dock = new QDockWidget(tr("Presets"));
-  dock->setWidget(m_presets);
-  dock->setObjectName("presets");
-  addDockWidget(Qt::RightDockWidgetArea, dock);
-  dock->hide(); // the library is there from View or the Presets button, the sound and its controls have the room
-  connect(presetsButton, &QPushButton::toggled, dock, &QDockWidget::setVisible);
-  connect(dock, &QDockWidget::visibilityChanged, presetsButton, &QPushButton::setChecked);
-  m_preset_action = dock->toggleViewAction();
-  menuBar()->addMenu(tr("View"))->addAction(m_preset_action);
+  // The drawer has its own geometry and follows the main window.
+  m_drawer = new QWidget(this, Qt::Tool | Qt::FramelessWindowHint);
+  m_drawer->setObjectName("drawer");
+  auto* drawerLayout = new QVBoxLayout(m_drawer);
+  drawerLayout->setContentsMargins(4, 4, 4, 4);
+  m_drawer_tabs = new QTabWidget;
+  drawerLayout->addWidget(m_drawer_tabs);
+  m_drawer_tabs->addTab(m_presets, tr("Presets"));
+  m_drawer_tabs->addTab(buildMidiPanel(), tr("MIDI mapping"));
+  auto* close = new QToolButton;
+  close->setText(QStringLiteral("×"));
+  close->setAccessibleName(tr("Close drawer"));
+  m_drawer_tabs->setCornerWidget(close);
+  connect(close, &QToolButton::clicked, m_drawer, &QWidget::close);
+  connect(m_drawer_tabs, &QTabWidget::currentChanged, this, &MainWindow::syncDrawerButtons);
+  connect(m_library_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(0, on); });
+  connect(m_map_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(1, on); });
+  auto* view = menuBar()->addMenu(tr("View"));
+  m_library_action = view->addAction(tr("Library of presets"), QKeySequence(Qt::CTRL | Qt::Key_P), this, [this] {
+    setDrawerOpen(0, !m_library_chip->isChecked());
+  });
+  view->addAction(tr("MIDI mapping"), QKeySequence(Qt::CTRL | Qt::Key_M), this, [this] {
+    setDrawerOpen(1, !m_map_chip->isChecked());
+  });
 
   new QShortcut(Qt::Key_Space, this, [this] {
     set(Continuous, value(Continuous) > 0.5 ? 0. : 1., From::Panel);
   });
+}
+
+// What the presets button offers: the presets to recall, the current one to update, a new one from the state of the sound
+void MainWindow::fillPresetMenu()
+{
+  m_preset_menu->clear();
+  const auto& list = m_presets->presets();
+  const int current = m_presets->currentPresetIndex();
+  for(int i = 0; i < int(list.size()); i++)
+  {
+    auto* a = m_preset_menu->addAction(QString::fromStdString(list[std::size_t(i)].name));
+    a->setCheckable(true);
+    a->setChecked(i == current);
+    connect(a, &QAction::triggered, this, [this, i] {
+      m_presets->selectPreset(i);
+      m_presets->recallPreset(i);
+    });
+  }
+  if(!list.empty())
+    m_preset_menu->addSeparator();
+  auto* update = m_preset_menu->addAction(current >= 0 ? tr("Update “%1”").arg(QString::fromStdString(list[std::size_t(current)].name))
+                                                       : tr("Update the current preset"));
+  update->setEnabled(current >= 0);
+  connect(update, &QAction::triggered, this, [this] {
+    if(auto* b = m_presets->findChild<QPushButton*>("updatePreset"))
+      b->click();
+    statusBar()->showMessage(tr("Preset updated"), 3000);
+  });
+  connect(m_preset_menu->addAction(tr("New preset from the sound as it is")), &QAction::triggered, this, [this] {
+    m_presets->captureCurrent();
+  });
+}
+
+void MainWindow::setDrawerOpen(int tab, bool on)
+{
+  if(on)
+  {
+    m_drawer_tabs->setCurrentIndex(tab);
+    positionDrawer();
+    m_drawer->show();
+    m_drawer->raise();
+  }
+  else
+    m_drawer->close();
+}
+
+void MainWindow::syncDrawerButtons()
+{
+  const int tab = m_drawer->isVisible() ? m_drawer_tabs->currentIndex() : -1;
+  m_library_chip->setChecked(tab == 0);
+  m_map_chip->setChecked(tab == 1);
+}
+
+void MainWindow::positionDrawer()
+{
+  const QRect frame = frameGeometry();
+  const QRect available = screen()->availableGeometry();
+  m_drawer->setFixedSize(drawer_w, std::min(frame.height(), available.height()));
+
+  const int right = frame.right() + 1;
+  const int left = frame.left() - drawer_w;
+  const bool fitsRight = right + drawer_w - 1 <= available.right();
+  const bool hasMoreRoomOnRight = available.right() - frame.right() >= frame.left() - available.left();
+  const int x = fitsRight || (left < available.left() && hasMoreRoomOnRight) ? right : left;
+  m_drawer->move(std::clamp(x, available.left(), std::max(available.left(), available.right() - drawer_w + 1)),
+                 std::clamp(frame.top(), available.top(), available.bottom() - m_drawer->height() + 1));
+}
+
+void MainWindow::moveEvent(QMoveEvent* e)
+{
+  QMainWindow::moveEvent(e);
+  if(m_drawer && m_drawer->isVisible())
+    positionDrawer();
 }
 
 void MainWindow::declare()
@@ -387,11 +682,11 @@ void MainWindow::declare()
   for(const Def& d : defs)
   {
     const P id = d.id;
-    const auto type = d.kind == Kind::Float  ? Parameter::Type::Float
-                      : d.kind == Kind::Int  ? Parameter::Type::Int
-                      : d.kind == Kind::Bool ? Parameter::Type::Bool
-                                             : Parameter::Type::Choice;
-    auto p = std::make_unique<Parameter>(d.address, d.label, type);
+    const auto type = d.kind == Kind::Float  ? pxs::core::tree::Parameter::Type::Float
+                      : d.kind == Kind::Int  ? pxs::core::tree::Parameter::Type::Int
+                      : d.kind == Kind::Bool ? pxs::core::tree::Parameter::Type::Bool
+                                             : pxs::core::tree::Parameter::Type::Choice;
+    auto p = std::make_unique<pxs::core::tree::Parameter>(d.address, d.label, type);
     std::vector<std::string> keys;
     for(const auto& k : split(d.keys))
       keys.push_back(k.toStdString());
@@ -516,7 +811,8 @@ void MainWindow::setBelaMode(bool active)
     for(int key = 0; key < 128; ++key)
       m_host.midi(0x80, uint8_t(key), 0);
     m_audio->stop();
-    m_preset_button->setChecked(false);
+    if(m_drawer_tabs->currentIndex() == 0)
+      m_drawer->close();
   }
   else
   {
@@ -533,9 +829,10 @@ void MainWindow::setBelaMode(bool active)
   m_use_local->setEnabled(active);
   m_file_menu->setEnabled(!active);
   m_audio_settings_action->setEnabled(!active);
-  m_preset_action->setEnabled(!active);
-  for(auto* button : {m_open_file, m_open_folder, m_preset_button})
-    button->setVisible(!active);
+  m_library_action->setEnabled(!active);
+  m_library_chip->setEnabled(!active);
+  m_drawer_tabs->setTabEnabled(0, !active);
+  m_preset_button->setEnabled(!active);
   m_wave->setVisible(!active);
   m_meter->setVisible(!active);
   m_voices->setVisible(!active);
@@ -655,30 +952,43 @@ void MainWindow::startAudio()
     m_status->setText(tr("%1 Hz, %2 channels").arg(m_audio->rate()).arg(m_audio->channels()));
 }
 
+// One listener for every controller: the notes go to the keyboard of the input chosen in the settings, the rest to the mappings
 void MainWindow::openMidi()
 {
-  if(!pxs::midi::available() || m_midi_name.isEmpty())
+  if(!pxs::midi::available())
+  {
+    const QString message = tr("MIDI is unavailable in this build.");
+    m_learn->setEnabled(false);
+    m_learn->setToolTip(message);
+    m_map_hint->setText(message);
     return;
-  QString err;
-  m_midi = std::make_unique<pxs::midi::Input>();
-  const bool ok = m_midi->open(m_midi_name, [this](const uint8_t* m, size_t n) {
-    if(n >= 3 && ((m[0] & 0xF0) == 0x90 || (m[0] & 0xF0) == 0x80))
-    {
-      const int key = m[1], vel = (m[0] & 0xF0) == 0x90 ? m[2] : 0;
-      if(m_forward_midi.load())
-        QMetaObject::invokeMethod(this, [this, key, vel] {
-          if(m_remote.active())
-            note(key, vel);
-        }, Qt::QueuedConnection);
-      else
-      {
-        m_host.midi(m[0] & 0xF0, m[1], m[2]);
-        QMetaObject::invokeMethod(m_keys, [this, key, vel] { m_keys->setHeld(key, vel > 0); }, Qt::QueuedConnection);
-      }
-    }
-  }, &err);
-  if(!ok)
-    statusBar()->showMessage(tr("MIDI input: %1").arg(err), 8000);
+  }
+  m_map->setThru([this](const InteractionEvent& e) { onMidiEvent(e); });
+  m_map->setWanted(true);
+}
+
+void MainWindow::onMidiEvent(const InteractionEvent& e)
+{
+  if(e.source != InteractionSource::Midi || e.message != MidiMessageKind::Note)
+    return;
+  {
+    QMutexLocker lock(&m_midi_lock);
+    if(m_midi_name.isEmpty() || e.port != m_midi_name)
+      return;
+  }
+  if(m_map->claims(e)) // a pad that is mapped to a control is that control's, not a note
+    return;
+  const int key = e.number, vel = int(std::lround(e.value * 127.));
+  if(m_forward_midi.load())
+    QMetaObject::invokeMethod(this, [this, key, vel] {
+      if(m_remote.active())
+        note(key, vel);
+    }, Qt::QueuedConnection);
+  else
+  {
+    m_host.midi(vel > 0 ? 0x90 : 0x80, uint8_t(key), uint8_t(vel));
+    QMetaObject::invokeMethod(m_keys, [this, key, vel] { m_keys->setHeld(key, vel > 0); }, Qt::QueuedConnection);
+  }
 }
 
 void MainWindow::audioSettings()
@@ -737,10 +1047,9 @@ void MainWindow::audioSettings()
     reloadSounds(); // the sounds are read at the rate of the output
   if(midi && midi->currentData().toString() != m_midi_name)
   {
+    QMutexLocker lock(&m_midi_lock);
     m_midi_name = midi->currentData().toString();
     QSettings().setValue("midi/input", m_midi_name);
-    m_midi.reset();
-    openMidi();
   }
 }
 
@@ -878,6 +1187,7 @@ void MainWindow::newProject()
   for(const Def& d : defs)
     set(d.id, d.def, From::Project);
   m_presets->setPresets({});
+  m_map->clear();
   m_lib = std::make_shared<Library>();
   setLibrary(m_lib);
   setProjectPath({});
@@ -945,6 +1255,7 @@ bool MainWindow::saveProject(bool ask)
   for(const Def& d : defs)
     values[d.address] = m_host.get(d.id);
   o["values"] = values;
+  o["midi_mapping"] = m_map->toJson();
 
   if(m_lib->file && !m_lib->file->path.empty())
   {
@@ -1012,6 +1323,18 @@ void MainWindow::readProject(const QString& dir)
             .arg(dir).arg(o["version"].toInt()).arg(project_version));
     return;
   }
+  // The mapping first: a project whose mapping is not right is refused before anything of it is taken
+  if(o.contains("midi_mapping"))
+  {
+    QString why;
+    if(!m_map->load(o["midi_mapping"].toObject(), &why))
+    {
+      QMessageBox::warning(this, "Krumb", tr("%1 cannot be read: its MIDI mapping %2").arg(dir, why));
+      return;
+    }
+  }
+  else
+    m_map->clear();
   const auto values = o["values"].toObject();
   for(const Def& d : defs)
     set(d.id, values.contains(d.address) ? values[d.address].toDouble(d.def) : d.def, From::Project);
@@ -1030,5 +1353,280 @@ void MainWindow::readProject(const QString& dir)
   if(o.contains("folder"))
     loadFolder(root.filePath(o["folder"].toString()), false);
   setProjectPath(dir);
+}
+
+// ------------------------------------------------------------ MIDI mapping
+// The panel of the mappings: the controllers that drive controls, and the filters each one goes through (pxs's own editor)
+QWidget* MainWindow::buildMidiPanel()
+{
+  auto* page = new QWidget;
+  auto* v = new QVBoxLayout(page);
+  v->setContentsMargins(8, 8, 8, 8);
+  v->setSpacing(6);
+  v->setAlignment(Qt::AlignTop);
+  m_map_hint = new QLabel(tr("Click MIDI learn, then a control or its Spread value. Move a MIDI controller to map it."));
+  m_map_hint->setObjectName("caption");
+  m_map_hint->setWordWrap(true);
+  v->addWidget(m_map_hint);
+  m_map_list = new QListWidget;
+  m_map_list->setFixedHeight(96);
+  v->addWidget(m_map_list);
+  m_map_remove = new QPushButton(tr("Remove mapping"));
+  m_map_remove->setEnabled(false);
+  v->addWidget(m_map_remove);
+  m_filters = new pxs::filterview::FilterEditor;
+  m_filters->setFitContent(true);
+  m_map_scroll = new QScrollArea;
+  m_map_scroll->setWidgetResizable(true);
+  m_map_scroll->setFrameShape(QFrame::NoFrame);
+  auto* filterPanel = new QWidget;
+  auto* filterLayout = new QVBoxLayout(filterPanel);
+  filterLayout->setContentsMargins(0, 0, 0, 0);
+  filterLayout->addWidget(m_filters);
+  filterLayout->addStretch();
+  m_map_scroll->setWidget(filterPanel);
+  v->addWidget(m_map_scroll, 1);
+  connect(m_map.get(), &MidiMap::changed, this, &MainWindow::refreshMidiList);
+  connect(m_map.get(), &MidiMap::learnedAs, this, [this](quint64 id) {
+    m_map_selected = id;
+    refreshMidiList();
+    endLearn();
+    statusBar()->showMessage(tr("Mapped"), 4000);
+  });
+  connect(m_map_list, &QListWidget::currentRowChanged, this, [this](int) { showMidiSelection(); });
+  connect(m_map_list, &QListWidget::itemChanged, this, [this](QListWidgetItem* it) {
+    m_map->setEnabled(it->data(Qt::UserRole).toULongLong(), it->checkState() == Qt::Checked);
+  });
+  connect(m_map_remove, &QPushButton::clicked, this, [this] {
+    if(auto* it = m_map_list->currentItem())
+      m_map->remove(it->data(Qt::UserRole).toULongLong());
+  });
+  connect(m_filters, &pxs::filterview::FilterEditor::chainChanged, this,
+      [this](const pxs::filterview::FilterChain& chain, bool) {
+        if(m_map_selected)
+          m_map->setChain(m_map_selected, chain);
+      });
+  connect(m_learn, &QPushButton::toggled, this, [this](bool on) {
+    if(on)
+    {
+      m_help_shown = false;
+      statusBar()->showMessage(m_map->hasInputs()
+          ? tr("MIDI learn: click the control to drive (Esc cancels)")
+          : tr("MIDI learn: connect a MIDI controller and click the control to drive."));
+    }
+    else
+      endLearn();
+  });
+  refreshMidiList();
+  return page;
+}
+
+void MainWindow::refreshMidiList()
+{
+  QSignalBlocker b(m_map_list);
+  m_map_list->clear();
+  int select = -1;
+  for(const Interaction& it : m_map->list())
+  {
+    auto* item = new QListWidgetItem(QString("%1  →  %2").arg(it.label(), MidiMap::labelOf(it.param)));
+    item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+    item->setCheckState(it.enabled ? Qt::Checked : Qt::Unchecked);
+    item->setData(Qt::UserRole, it.id);
+    m_map_list->addItem(item);
+    if(it.id == m_map_selected)
+      select = m_map_list->count() - 1;
+  }
+  m_map_list->setCurrentRow(select);
+  m_map_remove->setEnabled(select >= 0);
+  m_map_selected = select >= 0 ? m_map_selected : 0;
+  b.unblock();
+  showMidiSelection();
+}
+
+void MainWindow::showMidiSelection()
+{
+  auto* item = m_map_list->currentItem();
+  m_map_selected = item ? item->data(Qt::UserRole).toULongLong() : 0;
+  m_map_remove->setEnabled(item);
+  m_map_scroll->setVisible(item);
+  if(!item)
+  {
+    m_filters->clearSignal();
+    return;
+  }
+  for(const Interaction& it : m_map->list())
+    if(it.id == m_map_selected)
+    {
+      pxs::filterview::Signal sig;
+      sig.title = it.label();
+      sig.tooltip = tr("What the controller sends, from 0 to 1");
+      sig.lo = 0;
+      sig.hi = 1;
+      sig.text = [](double v) { return QString::number(v, 'f', 2); };
+      if(const auto id = MidiMap::controlOf(it.param))
+        if(defs[*id].kind == Kind::Float)
+        {
+          sig.targetLo = defs[*id].min;
+          sig.targetHi = defs[*id].max;
+        }
+      m_filters->setSignal(sig, it.filters);
+      return;
+    }
+}
+
+// The button arms the learning; the next click on a control says which one, the next controller moved is its controller
+void MainWindow::armLearn(const QString& path)
+{
+  m_map->arm(path);
+  const QString target = MidiMap::labelOf(path);
+  statusBar()->showMessage(m_map->hasInputs() ? tr("Move a controller for %1…").arg(target)
+                                              : tr("Waiting for a MIDI input for %1…").arg(target));
+}
+
+void MainWindow::endLearn()
+{
+  m_map->disarm();
+  QSignalBlocker b(m_learn);
+  m_learn->setChecked(false);
+  statusBar()->clearMessage();
+}
+
+// ------------------------------------------------------- help and clicks
+// No tooltips: what a control does is said at the left of the status bar while the pointer is over it
+void MainWindow::showHelp(QWidget* under)
+{
+  QString text;
+  for(QWidget* w = under; w && w->window() == this; w = w->parentWidget())
+  {
+    text = w->toolTip();
+    if(!text.isEmpty())
+      break;
+  }
+  if(!text.isEmpty())
+  {
+    statusBar()->showMessage(text.replace('\n', "  ·  "));
+    m_help_shown = true;
+  }
+  else if(m_help_shown)
+  {
+    statusBar()->clearMessage();
+    m_help_shown = false;
+  }
+}
+
+bool MainWindow::eventFilter(QObject* obj, QEvent* e)
+{
+  if(obj == m_drawer && (e->type() == QEvent::Show || e->type() == QEvent::Hide))
+    syncDrawerButtons();
+  switch(e->type())
+  {
+    case QEvent::ToolTip: return true;
+    case QEvent::Enter:
+      if(auto* w = qobject_cast<QWidget*>(obj); w && w->window() == this && !m_learn->isChecked())
+        showHelp(w);
+      break;
+    case QEvent::Leave:
+      if(auto* w = qobject_cast<QWidget*>(obj); w && w->window() == this && !m_learn->isChecked())
+        showHelp(QApplication::widgetAt(QCursor::pos()));
+      break;
+    case QEvent::KeyPress:
+      if(static_cast<QKeyEvent*>(e)->key() == Qt::Key_Escape)
+      {
+        if(m_learn->isChecked())
+        {
+          endLearn();
+          statusBar()->showMessage(tr("MIDI learn cancelled"), 3000);
+          return true;
+        }
+        if(auto* w = qobject_cast<QWidget*>(obj); w && w->window() == m_drawer)
+        {
+          m_drawer->close();
+          return true;
+        }
+      }
+      break;
+    case QEvent::MouseButtonPress:
+      // A click on the name of a control puts it back to its default (Alt: its spread)
+      if(!m_learn->isChecked())
+      {
+        auto* me = static_cast<QMouseEvent*>(e);
+        auto* label = qobject_cast<QLabel*>(obj);
+        if(label && me->button() == Qt::LeftButton && label->window() == this)
+        {
+          int target = -1;
+          for(int id = 0; id < Count && target < 0; id++)
+            if(m_caption[id] == label)
+              target = id;
+          if(target < 0)
+            if(auto* knob = qobject_cast<pxs::RangeKnob*>(label->parentWidget()))
+              for(int id = 0; id < Count && target < 0; id++)
+                if(m_widget[id] == knob)
+                  target = id;
+          if(target >= 0)
+          {
+            if(me->modifiers() & Qt::AltModifier)
+              if(const P dev = deviationOf(P(target)); dev != Count)
+                target = dev;
+            set(P(target), defs[target].def, From::Mapping);
+            return true;
+          }
+        }
+      }
+      if(m_learn->isChecked() && !m_map->armed())
+      {
+        auto* me = static_cast<QMouseEvent*>(e);
+        auto* w = qobject_cast<QWidget*>(obj);
+        if(me->button() != Qt::LeftButton || !w || w->window() != this || w == m_learn)
+          break;
+        QString path;
+        for(QWidget* c = w; c && c != this && path.isEmpty(); c = c->parentWidget())
+        {
+          if(c == m_trigger)
+            path = MidiMap::triggerPath();
+          for(int id = 0; id < Count && path.isEmpty(); id++)
+            if(m_widget[id] == c)
+            {
+              P target = P(id);
+              const auto* dial = dynamic_cast<const ControlDial*>(c);
+              if((me->modifiers() & Qt::AltModifier) || (dial && dial->isSpreadField(w)))
+                if(const P dev = deviationOf(target); dev != Count)
+                  target = dev;
+              path = MidiMap::pathOf(target);
+            }
+        }
+        if(!path.isEmpty())
+        {
+          armLearn(path);
+          return true; // the click chooses, it does not move the control
+        }
+      }
+      break;
+    default: break;
+  }
+  return QMainWindow::eventFilter(obj, e);
+}
+
+QPixmap MainWindow::capture()
+{
+  const QPixmap main = grab();
+  if(!m_drawer->isVisible())
+    return main;
+
+  const QRect panel(mapFromGlobal(m_drawer->mapToGlobal(QPoint{})), m_drawer->size());
+  const QRect bounds = rect().united(panel);
+  const qreal scale = main.devicePixelRatio();
+  QPixmap result(bounds.size() * scale);
+  result.setDevicePixelRatio(scale);
+  result.fill(Qt::transparent);
+  QPainter painter(&result);
+  painter.drawPixmap(-bounds.topLeft(), main);
+  painter.drawPixmap(panel.topLeft() - bounds.topLeft(), m_drawer->grab());
+  painter.end();
+  return result;
+}
+
+void MainWindow::openDock(const QString& which)
+{
+  setDrawerOpen(which == "midi" ? 1 : 0, true);
 }
 }

@@ -1,12 +1,15 @@
 #include "widgets.hpp"
 
 #include "Window.hpp"
+#include "logo.hpp"
 
 #include <Fields.h>
 #include <pxs/Theme.h>
 
 #include <QFontMetrics>
+#include <QIntValidator>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QLabel>
 #include <QMenu>
 #include <QPainter>
@@ -16,13 +19,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace app
 {
 // ---------------------------------------------------------------- ChoiceField
 namespace
 {
-constexpr int arrow_w = 18;
+constexpr int arrow_w = 16;
 constexpr int drag_step = 28; // pixels sideways for one choice
 }
 
@@ -47,7 +51,7 @@ void ChoiceField::setIndex(int i)
 
 QSize ChoiceField::minimumSizeHint() const
 {
-  return {2 * arrow_w + 24, fontMetrics().height() + 10};
+  return {2 * arrow_w + 24, fontMetrics().height() + 8};
 }
 
 QSize ChoiceField::sizeHint() const
@@ -56,7 +60,7 @@ QSize ChoiceField::sizeHint() const
   const QFontMetrics fm = fontMetrics();
   for(const auto& s : m_items)
     w = std::max(w, fm.horizontalAdvance(s));
-  return {w + 2 * arrow_w + 12, fm.height() + 10};
+  return {w + 2 * arrow_w + 12, fm.height() + 8};
 }
 
 void ChoiceField::pick(int i)
@@ -78,7 +82,7 @@ void ChoiceField::paintEvent(QPaintEvent*)
   p.setOpacity(isEnabled() ? 1. : 0.4);
   const auto pal = pxs::current();
   const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-  p.setPen(QPen(hasFocus() ? pal.link : pal.border, 1));
+  p.setPen(QPen(hasFocus() ? pal.link : pal.light, 1));
   p.setBrush(pal.base);
   p.drawRoundedRect(r, 4, 4);
 
@@ -176,7 +180,8 @@ void ChoiceField::keyPressEvent(QKeyEvent* e)
 // ---------------------------------------------------------------- LevelMeter
 LevelMeter::LevelMeter(QWidget* parent) : QWidget{parent}
 {
-  setFixedSize(130, 14);
+  setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  setFixedHeight(26);
 }
 
 void LevelMeter::setLevel(float level, float hold, bool clipped)
@@ -192,146 +197,172 @@ void LevelMeter::setLevel(float level, float hold, bool clipped)
 void LevelMeter::paintEvent(QPaintEvent*)
 {
   QPainter p(this);
+  p.setRenderHint(QPainter::Antialiasing);
   const auto pal = pxs::current();
-  const QRectF r = QRectF(rect()).adjusted(0.5, 2.5, -0.5, -2.5);
-  p.setPen(QPen(pal.border, 1));
+  const QRectF r(0.5, 0.5, width() - 1., 12.);
+  p.setPen(QPen(pal.light, 1));
   p.setBrush(pal.dark);
-  p.drawRoundedRect(r, 2, 2);
+  p.drawRoundedRect(r, 5, 5);
   // -60 dB at the left, 0 at the right
   const auto at = [&](float v) {
     const double db = v > 1e-3f ? 20. * std::log10(double(v)) : -60.;
     return r.left() + std::clamp((db + 60.) / 60., 0., 1.) * r.width();
   };
+  // Cyan, then yellow, then red: the colours of the logo's two sides meeting
   QLinearGradient g(r.left(), 0, r.right(), 0);
   g.setColorAt(0., pal.ok);
-  g.setColorAt(0.75, pal.warn);
+  g.setColorAt(0.72, pal.ok.lighter(115));
+  g.setColorAt(0.86, pal.warn);
   g.setColorAt(1., pal.bad);
   p.setPen(Qt::NoPen);
   p.setBrush(g);
+  p.save();
+  QPainterPath clip;
+  clip.addRoundedRect(r.adjusted(1.5, 1.5, -1.5, -1.5), 4, 4);
+  p.setClipPath(clip);
   p.drawRect(QRectF(r.left() + 1, r.top() + 1, std::max(at(m_level) - r.left() - 1, 0.), r.height() - 2));
+  p.restore();
   if(m_hold > 1e-3f)
   {
-    p.setPen(QPen(pal.text, 1.5));
-    p.drawLine(QPointF(at(m_hold), r.top() + 1), QPointF(at(m_hold), r.bottom() - 1));
+    p.setPen(QPen(pal.text, 2, Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(QPointF(at(m_hold), r.top() + 3), QPointF(at(m_hold), r.bottom() - 3));
   }
   if(m_clip)
   {
     p.setPen(Qt::NoPen);
     p.setBrush(pal.bad);
-    p.drawRect(QRectF(r.right() - 6, r.top() + 1, 5, r.height() - 2));
+    p.drawRoundedRect(QRectF(r.right() - 9, r.top() + 2, 7, r.height() - 4), 3, 3);
+  }
+  // The scale
+  QFont small = font();
+  small.setPointSizeF(std::max(small.pointSizeF() * 0.78, 7.));
+  p.setFont(small);
+  p.setPen(pal.placeholder);
+  for(int db : {-60, -48, -36, -24, -12, -6, 0})
+  {
+    const double x = r.left() + (db + 60.) / 60. * r.width();
+    p.drawLine(QPointF(x, r.bottom() + 2), QPointF(x, r.bottom() + 4));
+    const QString t = db == 0 ? QStringLiteral("0 dB") : QString::number(db);
+    const double tw = QFontMetricsF(small).horizontalAdvance(t);
+    p.drawText(QPointF(std::clamp(x - tw / 2, 0., width() - tw), height() - 1.5), t);
   }
 }
 
-// ---------------------------------------------------------------- Knob
-class Knob::Dial : public QWidget
+// ---------------------------------------------------------------- NumberBox
+NumberBox::NumberBox(double min, double max, double def, bool compact, QWidget* parent)
+    : QWidget(parent), m_min{min}, m_max{max}, m_def{def}, m_value{def}, m_compact{compact}
 {
-public:
-  Dial(double min, double max, double def, double skew, Knob& owner)
-      : m_min{min}, m_max{max}, m_def{def}, m_skew{skew}, m_owner{owner}
-  {
-    setCursor(Qt::SizeVerCursor);
-    setFixedSize(46, 46);
-  }
-  double norm() const
-  {
-    const double n = std::clamp((m_owner.m_value - m_min) / (m_max - m_min), 0., 1.);
-    return std::pow(n, 1. / m_skew);
-  }
-  double fromNorm(double n) const
-  {
-    return m_min + (m_max - m_min) * std::pow(std::clamp(n, 0., 1.), m_skew);
-  }
+  setCursor(Qt::SizeVerCursor);
+  setFocusPolicy(Qt::StrongFocus);
+  setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+}
 
-protected:
-  void paintEvent(QPaintEvent*) override
-  {
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setOpacity(isEnabled() ? 1. : 0.35);
-    const auto pal = pxs::current();
-    p.setPen(Qt::NoPen);
-    p.setBrush(pal.dark);
-    p.drawEllipse(rect().adjusted(1, 1, -1, -1));
-    const QRectF arc = QRectF(rect()).adjusted(5, 5, -5, -5);
-    p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(pal.border, 3, Qt::SolidLine, Qt::RoundCap));
-    p.drawArc(arc, 225 * 16, -270 * 16);
-    // From the middle for a range that goes below 0
-    const double zero = m_min < 0 ? std::pow(std::clamp((0 - m_min) / (m_max - m_min), 0., 1.), 1. / m_skew) : 0.;
-    p.setPen(QPen(pal.link, 3, Qt::SolidLine, Qt::RoundCap));
-    p.drawArc(arc, int((225 - 270 * zero) * 16), int(-270 * 16 * (norm() - zero)));
-  }
-  void mousePressEvent(QMouseEvent* e) override
-  {
-    m_press = e->position();
-    m_press_norm = norm();
-  }
-  void mouseMoveEvent(QMouseEvent* e) override
-  {
-    if(!(e->buttons() & Qt::LeftButton))
-      return;
-    const double fine = (e->modifiers() & Qt::ShiftModifier) ? 0.1 : 1.;
-    set(fromNorm(m_press_norm + (m_press.y() - e->position().y()) / 150. * fine));
-  }
-  void mouseDoubleClickEvent(QMouseEvent*) override { set(m_def); }
-  void set(double v)
-  {
-    if(v != m_owner.m_value)
-    {
-      m_owner.setValue(v);
-      emit m_owner.edited(m_owner.m_value);
-    }
-  }
+QSize NumberBox::sizeHint() const { return m_compact ? QSize(56, 26) : QSize(62, 42); }
 
-private:
-  double m_min, m_max, m_def, m_skew;
-  Knob& m_owner;
-  QPointF m_press;
-  double m_press_norm{0};
-};
-
-Knob::Knob(const QString& label, double min, double max, double def, int decimals, double skew,
-    bool dial, const QString& unit, QWidget* parent)
-    : QWidget(parent)
-    , m_value{def}
+void NumberBox::setValue(double v)
 {
-  auto* l = new QVBoxLayout(this);
-  l->setContentsMargins(2, 0, 2, 0);
-  l->setSpacing(1);
-  auto* name = new QLabel(label);
-  name->setAlignment(Qt::AlignCenter);
-  name->setObjectName("caption");
-  l->addWidget(name);
-  if(dial)
+  v = std::clamp(std::round(v), m_min, m_max);
+  if(v != m_value)
   {
-    m_dial = new Dial(min, max, def, skew, *this);
-    l->addWidget(m_dial, 0, Qt::AlignHCenter);
-  }
-  m_field = new SliderField;
-  m_field->setNumberOnly(true);
-  m_field->setRange(min, max);
-  m_field->setDecimals(decimals);
-  if(!unit.isEmpty())
-    m_field->setSuffix(unit);
-  m_field->setSingleStep(decimals == 0 ? 1. : std::pow(10., -decimals));
-  m_field->setValue(def);
-  m_field->setFixedWidth(unit.isEmpty() ? 70 : 84);
-  connect(m_field, &SliderField::valueEdited, this, [this](double v) {
     m_value = v;
-    if(m_dial)
-      m_dial->update();
-    emit edited(v);
-  });
-  l->addWidget(m_field, 0, Qt::AlignHCenter);
+    update();
+  }
 }
 
-void Knob::setValue(double v)
+void NumberBox::commit(double v)
 {
-  m_value = v;
-  if(!m_field->isEditing())
-    m_field->setValue(v);
-  if(m_dial)
-    m_dial->update();
+  v = std::clamp(std::round(v), m_min, m_max);
+  if(v != m_value)
+  {
+    m_value = v;
+    update();
+    emit edited(v);
+  }
+}
+
+void NumberBox::paintEvent(QPaintEvent*)
+{
+  QPainter p(this);
+  p.setRenderHint(QPainter::Antialiasing);
+  p.setOpacity(isEnabled() ? 1. : 0.4);
+  const auto pal = pxs::current();
+  const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+  p.setPen(QPen(hasFocus() ? pal.link : pal.light, 1));
+  p.setBrush(pal.dark);
+  p.drawRoundedRect(r, 6, 6);
+  if(m_edit)
+    return;
+  QFont f = font();
+  f.setPointSizeF(f.pointSizeF() * (m_compact ? 1.0 : 1.4));
+  f.setWeight(m_compact ? QFont::Normal : QFont::DemiBold);
+  p.setFont(f);
+  p.setPen(pal.text);
+  p.drawText(r, Qt::AlignCenter, QString::number(int(m_value)));
+}
+
+void NumberBox::mousePressEvent(QMouseEvent* e)
+{
+  setFocus();
+  m_press = e->position();
+  m_press_value = m_value;
+}
+void NumberBox::mouseMoveEvent(QMouseEvent* e)
+{
+  if(!(e->buttons() & Qt::LeftButton) || m_edit)
+    return;
+  const double per_px = std::max((m_max - m_min) / 240., 1. / 6.) * ((e->modifiers() & Qt::ShiftModifier) ? 0.1 : 1.);
+  commit(m_press_value + (m_press.y() - e->position().y()) * per_px);
+}
+void NumberBox::mouseDoubleClickEvent(QMouseEvent*) { edit(); }
+void NumberBox::wheelEvent(QWheelEvent* e)
+{
+  m_wheel += e->angleDelta().y();
+  while(m_wheel >= 120)
+    m_wheel -= 120, commit(m_value + 1);
+  while(m_wheel <= -120)
+    m_wheel += 120, commit(m_value - 1);
+  e->accept();
+}
+void NumberBox::keyPressEvent(QKeyEvent* e)
+{
+  switch(e->key())
+  {
+    case Qt::Key_Up:
+    case Qt::Key_Right: commit(m_value + 1); break;
+    case Qt::Key_Down:
+    case Qt::Key_Left: commit(m_value - 1); break;
+    case Qt::Key_Return:
+    case Qt::Key_Enter: edit(); break;
+    default: QWidget::keyPressEvent(e);
+  }
+}
+void NumberBox::resizeEvent(QResizeEvent*)
+{
+  if(m_edit)
+    m_edit->setGeometry(rect().adjusted(3, 3, -3, -3));
+}
+
+void NumberBox::edit()
+{
+  if(m_edit)
+    return;
+  m_edit = new QLineEdit(QString::number(int(m_value)), this);
+  m_edit->setObjectName("numedit");
+  m_edit->setAlignment(Qt::AlignCenter);
+  m_edit->setValidator(new QIntValidator(int(m_min), int(m_max), m_edit));
+  m_edit->setGeometry(rect().adjusted(3, 3, -3, -3));
+  m_edit->show();
+  m_edit->setFocus();
+  m_edit->selectAll();
+  const auto done = [this] {
+    if(!m_edit)
+      return;
+    auto* e = std::exchange(m_edit, nullptr);
+    commit(e->text().toDouble());
+    e->deleteLater();
+    update();
+  };
+  connect(m_edit, &QLineEdit::editingFinished, this, done);
 }
 
 // ------------------------------------------------------------- KeyboardStrip
@@ -394,12 +425,12 @@ void KeyboardStrip::paintEvent(QPaintEvent*)
         continue;
       const QRectF r = keyRect(n).adjusted(0.5, 0.5, -0.5, -0.5);
       const bool held = m_held[n];
-      p.setPen(QPen(pal.shadow, 1));
-      p.setBrush(held ? pal.link : (pass == 1 ? pal.dark : pal.text.darker(115)));
+      p.setPen(QPen(pal.dark, 1));
+      p.setBrush(held ? pal.out : (pass == 1 ? pal.shadow : pal.text.darker(108)));
       p.drawRoundedRect(r, 3, 3);
       if(pass == 0 && n - first < 13 && *letters[n - first])
       {
-        p.setPen(held ? pal.base : pal.window);
+        p.setPen(held ? pal.dark : pal.muted.darker(120));
         p.drawText(r.adjusted(0, 0, 0, -3), Qt::AlignHCenter | Qt::AlignBottom, letters[n - first]);
       }
     }
@@ -435,7 +466,7 @@ WaveformView::WaveformView(Host& host, QWidget* parent)
     : QWidget(parent)
     , m_host{host}
 {
-  setMinimumHeight(150);
+  setMinimumHeight(120);
   setMouseTracking(true);
 }
 
@@ -528,9 +559,13 @@ void WaveformView::paintEvent(QPaintEvent*)
 {
   QPainter p(this);
   const auto pal = pxs::current();
-  const QColor accent = pal.link;
+  const QColor accent = pal.link.darker(125);
   const int w = width(), h = height();
-  p.fillRect(rect(), pal.base.darker(125));
+  QPainterPath frame;
+  frame.addRoundedRect(QRectF(rect()), 12, 12);
+  p.setRenderHint(QPainter::Antialiasing);
+  p.setClipPath(frame);
+  p.fillRect(rect(), pal.dark);
   if(!m_sound || m_lo.empty())
   {
     p.setRenderHint(QPainter::Antialiasing);
@@ -539,15 +574,21 @@ void WaveformView::paintEvent(QPaintEvent*)
     p.setPen(QPen(edge, 1.5, Qt::DashLine));
     p.setBrush(Qt::NoBrush);
     p.drawRoundedRect(QRectF(rect()).adjusted(14, 14, -14, -14), 12, 12);
+    // The mark, the invitation and what it takes, centred as one block
+    const double lh = std::clamp(h * 0.26, 24., 64.), lw = lh * 424. / 256.;
     QFont big = font();
     big.setPointSizeF(big.pointSizeF() * 1.35);
+    const double block = lh + 12 + QFontMetricsF(big).height() + 6 + 2 * QFontMetricsF(font()).height();
+    const double top = std::max(18., (h - block) / 2.);
+    app::paintLogo(p, QRectF(w / 2. - lw / 2, top, lw, lh));
     p.setFont(big);
     p.setPen(pal.text);
-    p.drawText(QRect(0, 0, w, h / 2 + 8), Qt::AlignHCenter | Qt::AlignBottom, tr("Drop a sound or a folder here"));
+    const double ty = top + lh + 12;
+    p.drawText(QRectF(0, ty, w, QFontMetricsF(big).height()), Qt::AlignHCenter | Qt::AlignTop, tr("Drop a sound or a folder here"));
     p.setFont(font());
     p.setPen(pal.muted);
-    p.drawText(QRect(0, h / 2 + 14, w, h / 2), Qt::AlignHCenter | Qt::AlignTop,
-        tr("or use Open file / Open folder\nWAV · AIFF · MP3 · FLAC · M4A"));
+    p.drawText(QRectF(0, ty + QFontMetricsF(big).height() + 6, w, 2 * QFontMetricsF(font()).height() + 4), Qt::AlignHCenter | Qt::AlignTop,
+        tr("or use the File menu\nWAV · AIFF · MP3 · FLAC · M4A"));
     return;
   }
 
@@ -591,8 +632,8 @@ void WaveformView::paintEvent(QPaintEvent*)
     m_spread_known = true;
   }
   const GrainSpread& sp = m_spread;
-  const QColor startColor = accent.lighter(135);
-  const QColor endColor = QColor("#5BB6E8");
+  const QColor startColor = pal.in;
+  const QColor endColor = pal.out;
 
   // The sound the grains read, lit by how often they read it
   for(int x = 0; x < w; x++)
@@ -609,7 +650,7 @@ void WaveformView::paintEvent(QPaintEvent*)
   const double nominalEnd = std::clamp(nominalStart / w + partOfRegion() * regionLen(), 0., regionLo() + regionLen()) * w;
 
   // Starts above, ends below: the share of grains that start (end) at each place, with where 95 % of them are
-  const double band = 30.;
+  const double band = 34.;
   const auto bell = [&](const std::vector<float>& d, bool top, const QColor& color) {
     float peak = 0.f;
     for(float v : d)
@@ -716,11 +757,11 @@ void WaveformView::paintEvent(QPaintEvent*)
   {
     const double amp = m_host.headAmp(i);
     const double x = std::round(m_host.headPos(i) * w) + 0.5;
-    QColor line = Qt::white;
+    QColor line = pal.text;
     line.setAlpha(int(18 + amp * 50));
     p.setPen(QPen(line, 1));
     p.drawLine(QPointF(x, 0), QPointF(x, h));
-    QColor dot = pal.ok;
+    QColor dot = pal.warn;
     dot.setAlpha(int(90 + amp * 165));
     const double y = band + 8 + std::fmod(i * 0.6180339887, 1.) * (h - 2 * band - 16);
     p.setPen(Qt::NoPen);
@@ -749,14 +790,15 @@ void WaveformView::paintEvent(QPaintEvent*)
   }
 
   // What the grains are doing, in numbers
+  p.setPen(pal.text);
+  p.drawText(QRect(12, 5, w - 24, 16), Qt::AlignLeft | Qt::AlignVCenter,
+      QString("%1  ·  %2 s  ·  %3 ch  ·  %4 Hz").arg(QString::fromStdString(m_sound->name)).arg(m_sound->seconds(), 0, 'f', 2)
+          .arg(m_sound->channels()).arg(int(m_sound->rate)));
   p.setPen(pal.muted);
-  p.drawText(QRect(10, 24, w - 20, 16), Qt::AlignLeft | Qt::AlignVCenter,
+  p.drawText(QRect(12, 21, w - 24, 16), Qt::AlignLeft | Qt::AlignVCenter,
       tr("Position %1 \u00b1 %2 %  \u00b7  %n grain(s) playing", nullptr, heads)
           .arg(m_host.get(Position), 0, 'f', 2).arg(int(std::round(m_host.get(PositionDev) * 100))));
 
-  p.setPen(pal.muted);
-  p.drawText(QRect(10, 6, w - 20, 16), Qt::AlignLeft | Qt::AlignVCenter,
-      QString("%1, %2 s, %3 ch").arg(QString::fromStdString(m_sound->name)).arg(m_sound->seconds(), 0, 'f', 2).arg(m_sound->channels()));
 }
 
 void WaveformView::mousePressEvent(QMouseEvent* e)
@@ -822,7 +864,10 @@ void WindowView::paintEvent(QPaintEvent*)
   QPainter p(this);
   p.setRenderHint(QPainter::Antialiasing);
   const auto pal = pxs::current();
-  p.fillRect(rect(), pal.base.darker(110));
+  QPainterPath frame;
+  frame.addRoundedRect(QRectF(rect()), 10, 10);
+  p.setClipPath(frame);
+  p.fillRect(rect(), pal.dark);
   const auto win = Granola::window_shape::from_pad(m_shape, m_x, m_y);
   QPainterPath path;
   const int w = width(), h = height() - 4;
@@ -830,10 +875,17 @@ void WindowView::paintEvent(QPaintEvent*)
   for(int i = 0; i <= w; i++)
     path.lineTo(i, h - win(double(i) / w) * (h - 8));
   path.lineTo(w, h);
-  QColor fill = pal.link;
-  fill.setAlpha(90);
-  p.setBrush(fill);
-  p.setPen(QPen(pal.link, 1.5));
+  QLinearGradient wg(0, 0, w, 0);
+  QColor c0 = pal.in, c1 = pal.out;
+  c0.setAlpha(110);
+  c1.setAlpha(110);
+  wg.setColorAt(0., c0);
+  wg.setColorAt(1., c1);
+  p.setBrush(wg);
+  QLinearGradient wl(0, 0, w, 0);
+  wl.setColorAt(0., pal.in);
+  wl.setColorAt(1., pal.out);
+  p.setPen(QPen(QBrush(wl), 2));
   p.drawPath(path);
   p.setBrush(pal.text);
   p.setPen(Qt::NoPen);

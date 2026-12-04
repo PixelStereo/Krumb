@@ -2,14 +2,23 @@
 #include "audio.hpp"
 #include "belaremote.hpp"
 #include "host.hpp"
+#include "midimap.hpp"
 #include "widgets.hpp"
 
+#include <pxs/FilterEditor.h>
 #include <pxs/Midi.h>
 #include <pxs/OscService.h>
 #include <pxs/PresetView.h>
 #include <pxs/core/tree/tree.h>
 
 #include <QComboBox>
+#include <QElapsedTimer>
+#include <QListWidget>
+#include <QMenu>
+#include <QScrollArea>
+#include <QMutex>
+#include <QPushButton>
+#include <QToolButton>
 #include <QLabel>
 #include <QWidget>
 #include <QMainWindow>
@@ -21,6 +30,7 @@
 
 class QAction;
 class QPushButton;
+class QTabWidget;
 
 namespace app
 {
@@ -32,16 +42,21 @@ public:
   ~MainWindow() override;
   void openPath(const QString& path); // a sound, a folder of sounds or a project
   void saveTo(const QString& dir) { m_project = dir; saveProject(false); }
+  void openDock(const QString& which); // "presets" or "midi", as the buttons do
+  QPixmap capture();
+  int centralWidth() const { return centralWidget()->width(); }
 
 protected:
   void dragEnterEvent(QDragEnterEvent*) override;
   void dropEvent(QDropEvent*) override;
   void keyPressEvent(QKeyEvent*) override;
   void keyReleaseEvent(QKeyEvent*) override;
+  bool eventFilter(QObject*, QEvent*) override;
   void closeEvent(QCloseEvent*) override;
+  void moveEvent(QMoveEvent*) override;
 
 private:
-  enum class From { Panel, Osc, Project };
+  enum class From { Panel, Osc, Project, Mapping };
   void build();
   void declare();
   void set(P id, double value, From from);
@@ -54,6 +69,17 @@ private:
   void startAudio();
   void audioSettings();
   void openMidi();
+  void fillPresetMenu();
+  QWidget* buildMidiPanel();
+  void refreshMidiList();
+  void showMidiSelection();
+  void armLearn(const QString& path);
+  void endLearn();
+  void showHelp(QWidget* under);
+  void setDrawerOpen(int tab, bool on);
+  void positionDrawer();
+  void syncDrawerButtons();
+  void onMidiEvent(const InteractionEvent& e); // the port's thread
 
   void chooseFile();
   void chooseFolder();
@@ -78,15 +104,13 @@ private:
   QAction* m_use_local{};
   QAction* m_file_menu{};
   QAction* m_audio_settings_action{};
-  QAction* m_preset_action{};
-  QPushButton* m_open_file{};
-  QPushButton* m_open_folder{};
-  QPushButton* m_preset_button{};
+  QAction* m_library_action{};
   Host m_host;
   std::unique_ptr<AudioOutput> m_audio;
   AudioSettings m_audio_settings;
   QString m_midi_name;
-  std::unique_ptr<pxs::midi::Input> m_midi;
+  QMutex m_midi_lock;
+  std::unique_ptr<MidiMap> m_map;
   SoundLoader m_loader;
   pxs::core::tree::Tree m_tree;
   std::unique_ptr<pxs::OscService> m_osc;
@@ -108,6 +132,22 @@ private:
   LevelMeter* m_meter{};
   KeyboardStrip* m_keys{};
   QLabel* m_voices{};
+  QToolButton* m_preset_button{};
+  QMenu* m_preset_menu{};
+  QPushButton* m_learn{};
+  QPushButton* m_library_chip{};
+  QPushButton* m_map_chip{};
+  QPushButton* m_trigger{};
+  QWidget* m_drawer{};
+  QTabWidget* m_drawer_tabs{};
+  QElapsedTimer m_tick;
+  QListWidget* m_map_list{};
+  QLabel* m_map_hint{};
+  QPushButton* m_map_remove{};
+  QScrollArea* m_map_scroll{};
+  pxs::filterview::FilterEditor* m_filters{};
+  quint64 m_map_selected{0};
+  bool m_help_shown{false};
   float m_peak_hold{0.f}, m_peak_top{0.f};
   int m_clip_ticks{0};
 };

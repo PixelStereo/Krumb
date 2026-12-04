@@ -1,5 +1,8 @@
 #include "mainwindow.hpp"
 
+#include "logo.hpp"
+#include "style.hpp"
+
 #include <pxs/Theme.h>
 
 #include <QApplication>
@@ -14,10 +17,8 @@ int main(int argc, char** argv)
   a.setApplicationDisplayName(KRUMB_NAME);
   a.setOrganizationName("Pixel Stereo");
 
-  auto palette = pxs::graphite();
-  palette.link = QColor("#F2B705"); // Krumb yellow
-  palette.fill = QColor("#F2B705");
-  pxs::apply(a, palette);
+  a.setWindowIcon(app::appIcon());
+  pxs::apply(a, app::palette(), app::styleSheet());
 
   QCommandLineParser parser;
   parser.addPositionalArgument("sound", "A sound file to open");
@@ -25,16 +26,37 @@ int main(int argc, char** argv)
   parser.addOption(save);
   QCommandLineOption shot("screenshot", "Save the window to a PNG after a second, then quit", "file");
   parser.addOption(shot);
+  QCommandLineOption size("size", "Set the fixed window size, as 1216x720", "WxH");
+  parser.addOption(size);
+  QCommandLineOption dock("dock", "Open a dock (presets or midi) after a third of a second, and tell the width of the controls before and after", "which");
+  parser.addOption(dock);
   parser.process(a);
 
   app::MainWindow w;
-  w.resize(1180, 760);
+  QSize at(1216, 720);
+  if(parser.isSet(size))
+  {
+    const auto wh = parser.value(size).split('x');
+    if(wh.size() == 2)
+      at = {wh[0].toInt(), wh[1].toInt()};
+  }
+  w.setFixedSize(at.expandedTo(w.minimumSizeHint()));
   w.show();
   if(!parser.positionalArguments().isEmpty())
     w.openPath(parser.positionalArguments().first());
+  if(parser.isSet(dock))
+  {
+    const int before = w.centralWidth(), window = w.width();
+    QTimer::singleShot(300, [&, before, window] {
+      w.openDock(parser.value(dock));
+      QTimer::singleShot(600, [&, before, window] {
+        qInfo("controls %d -> %d, window %d -> %d", before, w.centralWidth(), window, w.width());
+      });
+    });
+  }
   if(parser.isSet(save))
     QTimer::singleShot(2500, [&] { w.saveTo(parser.value(save)); a.quit(); });
   if(parser.isSet(shot))
-    QTimer::singleShot(1200, [&] { w.grab().save(parser.value(shot)); a.quit(); });
+    QTimer::singleShot(parser.isSet(dock) ? 1500 : 1200, [&] { w.capture().save(parser.value(shot)); a.quit(); });
   return a.exec();
 }

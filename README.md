@@ -1,3 +1,5 @@
+<p align="center"><img src="resources/krumb.svg" alt="Krumb" width="240"></p>
+
 # Krumb
 
 A granular synthesizer, standalone. Its audio engine is **Granola**, the granular processor of
@@ -13,7 +15,8 @@ A granular synthesizer, standalone. Its audio engine is **Granola**, the granula
 - **MIDI**: pick an input in Audio > Audio and MIDI settings; the keys A W S E D F T G Y H U J K play notes from C4; `/krumb/midi/note <note> <velocity>` over OSC.
 - **Audio settings**: output device, sample rate, output channels, buffer (kept for the machine, not the project).
 - **OSC / OSCQuery**: every control is at `/krumb/<section>/<name>`, plus `/krumb/play/trigger`. Ports in the status bar.
-- **Presets**: pxs's preset library (Presets panel): capture, update, recall with a fade in seconds, per parameter times if you edit.
+- **MIDI mapping**: MIDI learn, a click on a control (or Trigger), then move a controller; Alt + click on a dial learns its spread. Each mapping goes through pxs's interaction filters (Cmd M shows the list and the filter editor); it is saved in the project. Click the name of a control to put it back to its default.
+- **Presets**: pxs's preset library (Presets menu in the top row, or the library with Cmd P): capture, update, recall with a fade in seconds, per parameter times if you edit.
 - **Projects**: File > Save project: a `.krumb` folder with `project.json` (values, presets) and the sounds in `sounds/`.
 
 Quantize is a list of grids (notes, bars, seconds) at the Tempo control; Duration Time is in seconds.
@@ -48,3 +51,8 @@ Bela instance via OSCQuery. **Engine → Use local engine** restores local playb
 
 A `v*` tag builds macOS (Apple Silicon and Intel zips), Windows (installer), Linux x64 and arm64 (AppImage and tar.gz; the arm64 file is the
 Raspberry Pi 4 and 5 one) and publishes them as `Krumb-<os>-<arch>-<tag>.<suffix>`; the download badges above follow.
+
+## Icons
+
+The logo is `resources/krumb.svg`; the app icons (`packaging/krumb.icns`, `.ico`, `.png`) are painted from it by `src/logo.cpp`:
+`cmake --build build --target make_icons && ./build/make_icons packaging && iconutil -c icns packaging/krumb.iconset -o packaging/krumb.icns && rm -r packaging/krumb.iconset`.
