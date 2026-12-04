@@ -48,7 +48,6 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QToolTip>
-#include <QScreen>
 #include <QKeyEvent>
 #include <QVBoxLayout>
 
@@ -166,7 +165,7 @@ MainWindow::~MainWindow()
 
 void MainWindow::closeEvent(QCloseEvent* e)
 {
-  m_drawer->hide();
+  setDrawerOpen(0, false);
   QSettings().setValue("midi/input", m_midi_name);
   e->accept();
 }
@@ -279,7 +278,12 @@ void MainWindow::build()
   m_use_local->setEnabled(false);
 
   auto* central = new QWidget;
-  auto* root = new QVBoxLayout(central);
+  auto* content = new QHBoxLayout(central);
+  content->setContentsMargins(0, 0, 0, 0);
+  content->setSpacing(0);
+  m_controls = new QWidget(central);
+  content->addWidget(m_controls, 1);
+  auto* root = new QVBoxLayout(m_controls);
   root->setContentsMargins(6, 6, 6, 6);
   root->setSpacing(5);
   setCentralWidget(central);
@@ -573,8 +577,10 @@ void MainWindow::build()
   bar->addLayout(level, 2);
   root->addWidget(foot);
 
-  // The drawer has its own geometry and follows the main window.
-  m_drawer = new QWidget(this, Qt::Tool | Qt::FramelessWindowHint);
+  m_drawer = new QWidget(central);
+  m_drawer->setFixedWidth(drawer_w);
+  content->addWidget(m_drawer);
+  m_drawer->hide();
   m_drawer->setObjectName("drawer");
   auto* drawerLayout = new QVBoxLayout(m_drawer);
   drawerLayout->setContentsMargins(4, 4, 4, 4);
@@ -586,7 +592,7 @@ void MainWindow::build()
   close->setText(QStringLiteral("×"));
   close->setAccessibleName(tr("Close drawer"));
   m_drawer_tabs->setCornerWidget(close);
-  connect(close, &QToolButton::clicked, m_drawer, &QWidget::close);
+  connect(close, &QToolButton::clicked, this, [this] { setDrawerOpen(0, false); });
   connect(m_drawer_tabs, &QTabWidget::currentChanged, this, &MainWindow::syncDrawerButtons);
   connect(m_library_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(0, on); });
   connect(m_map_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(1, on); });
@@ -636,44 +642,31 @@ void MainWindow::fillPresetMenu()
 
 void MainWindow::setDrawerOpen(int tab, bool on)
 {
+  const bool wasOpen = !m_drawer->isHidden();
   if(on)
-  {
     m_drawer_tabs->setCurrentIndex(tab);
-    positionDrawer();
-    m_drawer->show();
-    m_drawer->raise();
+
+  if(on != wasOpen)
+  {
+    if(on)
+    {
+      setFixedWidth(width() + drawer_w);
+      m_drawer->show();
+    }
+    else
+    {
+      m_drawer->hide();
+      setFixedWidth(width() - drawer_w);
+    }
   }
-  else
-    m_drawer->close();
+  syncDrawerButtons();
 }
 
 void MainWindow::syncDrawerButtons()
 {
-  const int tab = m_drawer->isVisible() ? m_drawer_tabs->currentIndex() : -1;
+  const int tab = m_drawer->isHidden() ? -1 : m_drawer_tabs->currentIndex();
   m_library_chip->setChecked(tab == 0);
   m_map_chip->setChecked(tab == 1);
-}
-
-void MainWindow::positionDrawer()
-{
-  const QRect frame = frameGeometry();
-  const QRect available = screen()->availableGeometry();
-  m_drawer->setFixedSize(drawer_w, std::min(frame.height(), available.height()));
-
-  const int right = frame.right() + 1;
-  const int left = frame.left() - drawer_w;
-  const bool fitsRight = right + drawer_w - 1 <= available.right();
-  const bool hasMoreRoomOnRight = available.right() - frame.right() >= frame.left() - available.left();
-  const int x = fitsRight || (left < available.left() && hasMoreRoomOnRight) ? right : left;
-  m_drawer->move(std::clamp(x, available.left(), std::max(available.left(), available.right() - drawer_w + 1)),
-                 std::clamp(frame.top(), available.top(), available.bottom() - m_drawer->height() + 1));
-}
-
-void MainWindow::moveEvent(QMoveEvent* e)
-{
-  QMainWindow::moveEvent(e);
-  if(m_drawer && m_drawer->isVisible())
-    positionDrawer();
 }
 
 void MainWindow::declare()
@@ -812,7 +805,7 @@ void MainWindow::setBelaMode(bool active)
       m_host.midi(0x80, uint8_t(key), 0);
     m_audio->stop();
     if(m_drawer_tabs->currentIndex() == 0)
-      m_drawer->close();
+      setDrawerOpen(0, false);
   }
   else
   {
@@ -1516,8 +1509,6 @@ void MainWindow::showHelp(QWidget* under)
 
 bool MainWindow::eventFilter(QObject* obj, QEvent* e)
 {
-  if(obj == m_drawer && (e->type() == QEvent::Show || e->type() == QEvent::Hide))
-    syncDrawerButtons();
   switch(e->type())
   {
     case QEvent::ToolTip: return true;
@@ -1538,9 +1529,9 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* e)
           statusBar()->showMessage(tr("MIDI learn cancelled"), 3000);
           return true;
         }
-        if(auto* w = qobject_cast<QWidget*>(obj); w && w->window() == m_drawer)
+        if(auto* w = qobject_cast<QWidget*>(obj); w && (w == m_drawer || m_drawer->isAncestorOf(w)))
         {
-          m_drawer->close();
+          setDrawerOpen(0, false);
           return true;
         }
       }
@@ -1608,21 +1599,7 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* e)
 
 QPixmap MainWindow::capture()
 {
-  const QPixmap main = grab();
-  if(!m_drawer->isVisible())
-    return main;
-
-  const QRect panel(mapFromGlobal(m_drawer->mapToGlobal(QPoint{})), m_drawer->size());
-  const QRect bounds = rect().united(panel);
-  const qreal scale = main.devicePixelRatio();
-  QPixmap result(bounds.size() * scale);
-  result.setDevicePixelRatio(scale);
-  result.fill(Qt::transparent);
-  QPainter painter(&result);
-  painter.drawPixmap(-bounds.topLeft(), main);
-  painter.drawPixmap(panel.topLeft() - bounds.topLeft(), m_drawer->grab());
-  painter.end();
-  return result;
+  return grab();
 }
 
 void MainWindow::openDock(const QString& which)

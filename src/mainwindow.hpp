@@ -44,7 +44,7 @@ public:
   void saveTo(const QString& dir) { m_project = dir; saveProject(false); }
   void openDock(const QString& which); // "presets" or "midi", as the buttons do
   QPixmap capture();
-  int centralWidth() const { return centralWidget()->width(); }
+  int centralWidth() const { return m_controls->width(); }
 
 protected:
   void dragEnterEvent(QDragEnterEvent*) override;
@@ -53,7 +53,6 @@ protected:
   void keyReleaseEvent(QKeyEvent*) override;
   bool eventFilter(QObject*, QEvent*) override;
   void closeEvent(QCloseEvent*) override;
-  void moveEvent(QMoveEvent*) override;
 
 private:
   enum class From { Panel, Osc, Project, Mapping };
@@ -77,7 +76,6 @@ private:
   void endLearn();
   void showHelp(QWidget* under);
   void setDrawerOpen(int tab, bool on);
-  void positionDrawer();
   void syncDrawerButtons();
   void onMidiEvent(const InteractionEvent& e); // the port's thread
 
@@ -138,6 +136,7 @@ private:
   QPushButton* m_library_chip{};
   QPushButton* m_map_chip{};
   QPushButton* m_trigger{};
+  QWidget* m_controls{};
   QWidget* m_drawer{};
   QTabWidget* m_drawer_tabs{};
   QElapsedTimer m_tick;
