@@ -113,7 +113,10 @@ bool MidiMap::setEnabled(quint64 id, bool on)
     if(it.id == id)
     {
       it.enabled = on;
-      return m_runner.setInteraction(it);
+      if(!m_runner.setInteraction(it))
+        return false;
+      emit fieldsEdited();
+      return true;
     }
   return false;
 }
@@ -124,7 +127,10 @@ bool MidiMap::setChain(quint64 id, const std::vector<InteractionStage>& chain)
     if(it.id == id)
     {
       it.filters = chain;
-      return m_runner.setInteraction(it);
+      if(!m_runner.setInteraction(it))
+        return false;
+      emit fieldsEdited();
+      return true;
     }
   return false;
 }

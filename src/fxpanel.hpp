@@ -5,6 +5,8 @@
 
 #include <QJsonObject>
 
+namespace pxs::core::tree { class Parameter; }
+
 namespace app
 {
 class Host;
@@ -15,6 +17,10 @@ public:
   explicit FxPanel(Host& host, QWidget* parent = nullptr);
 
   QJsonObject state() const;
+  static QJsonObject withEffectIds(QJsonObject state);
+  bool configureField(const QStringList& path, pxs::core::tree::Parameter& parameter) const;
+  void writeField(const QStringList& path, const QJsonValue& value);
+  std::function<void()> changed;
   void restore(const QJsonObject& state);
   void refresh();
   bool supportsOutputCount(int count) const;
@@ -33,6 +39,7 @@ private:
 
   Host& m_host;
   pxs::faust::Chain::List m_effects;
+  QStringList m_ids;
   pxs::EffectsView* m_view{};
   bool m_enabled{true};
 };

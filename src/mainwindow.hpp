@@ -10,10 +10,13 @@
 #include <pxs/OscService.h>
 #include <pxs/PresetView.h>
 #include <pxs/core/tree/tree.h>
+#include <pxs/core/tree/preset.h>
 
 #include <QComboBox>
 #include <QElapsedTimer>
 #include <QListWidget>
+#include <QJsonValue>
+#include <map>
 #include <QMenu>
 #include <QScrollArea>
 #include <QMutex>
@@ -64,6 +67,9 @@ private:
   void build();
   std::vector<std::pair<QString, QString>> scopes() const override;
   void declare();
+  void syncParameterTree();
+  void queueParameterSync();
+  bool recallPreset(int index);
   void set(P id, double value, From from);
   void connectBela();
   void setBelaMode(bool active);
@@ -154,6 +160,10 @@ private:
   QLabel* m_status{};
   QLabel* m_osc_status{};
   pxs::presetview::PresetView* m_presets{};
+  int m_preset_height{300};
+  bool m_parameter_sync_pending{};
+  std::map<std::string, QJsonValue> m_dynamic_parameters;
+  pxs::core::tree::PresetPlayback m_preset_playback;
   QTimer m_timer;
   std::array<std::function<void(double)>, Count> m_refresh;
   std::shared_ptr<Sound> m_shown;
