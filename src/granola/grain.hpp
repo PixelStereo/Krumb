@@ -86,6 +86,8 @@ public:
   {
     return std::clamp(double(m_phase_counter) * m_incr, 0., 1.);
   }
+  long lifetimeSamples() const noexcept { return m_max_count; }
+  uint32_t visual_id{};
   int channels() const noexcept { return m_channels; }
 
   // Read by the processor, its panel and its tests

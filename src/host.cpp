@@ -75,7 +75,11 @@ Host::Host()
       {
         m_head_pos[i].store(h->pos[i], std::memory_order_relaxed);
         m_head_amp[i].store(h->amp[i], std::memory_order_relaxed);
-        m_head_motion[i].store((uint32_t(h->origin[i]) << 16) | h->progress[i], std::memory_order_relaxed);
+        // Publish identity, position and timing together, even across a voice-slot change.
+        const auto motion = (uint64_t(h->id[i] & 0xffffff) << 40)
+                            | (uint64_t(h->origin[i] >> 4) << 28)
+                            | (uint64_t(h->progress[i] >> 4) << 16) | h->milliseconds[i];
+        m_head_motion[i].store(motion, std::memory_order_relaxed);
       }
       m_head_count.store(n, std::memory_order_relaxed);
       m_scanning.store(h->scanning, std::memory_order_relaxed);

@@ -458,6 +458,8 @@ WaveformView::WaveformView(Host& host, QWidget* parent)
     : QWidget(parent)
     , m_host{host}
 {
+  m_animation.start();
+  m_grains.reserve(2 * Host::heads);
   setMinimumHeight(120);
   setMouseTracking(true);
 }
@@ -465,6 +467,7 @@ WaveformView::WaveformView(Host& host, QWidget* parent)
 void WaveformView::setSound(std::shared_ptr<Sound> sound)
 {
   m_live.reset();
+  m_grains.clear();
   m_sound = std::move(sound);
   rebuild();
   update();
@@ -474,6 +477,8 @@ void WaveformView::setLive(std::shared_ptr<Granola::LiveAudio> live, int seconds
 {
   if(!m_sound && m_live == live && m_live_seconds == seconds)
     return;
+  if(m_live != live)
+    m_grains.clear();
   m_sound.reset();
   m_live = std::move(live);
   m_live_seconds = seconds;
@@ -489,7 +494,31 @@ void WaveformView::sync()
     m_live_refresh = 0;
     rebuild();
   }
+  updateGrains();
   update();
+}
+
+void WaveformView::updateGrains()
+{
+  const double now = double(m_animation.nsecsElapsed()) * 1e-9;
+  for(int i = 0, count = m_host.headCount(); i < count; ++i)
+  {
+    const auto head = m_host.headMotion(i);
+    const auto existing = std::find_if(m_grains.begin(), m_grains.end(), [&](const auto& grain) {
+      return grain.id == head.id;
+    });
+    if(existing != m_grains.end())
+      existing->lastSeen = now;
+    else if(head.seconds > 0.)
+    {
+      const double seconds = std::max(0.055, head.seconds);
+      m_grains.push_back({head.id, head.origin, now - head.progress * head.seconds, seconds, now});
+    }
+  }
+  std::erase_if(m_grains, [now](const auto& grain) {
+    return now - grain.lastSeen > 0.045
+           && (now > grain.birth + grain.seconds || now - grain.lastSeen > 0.12);
+  });
 }
 
 std::size_t WaveformView::sourceFrames() const
@@ -786,18 +815,20 @@ void WaveformView::paintEvent(QPaintEvent*)
     p.drawPolygon(tab, 3);
   }
 
-  // Keep the launch position fixed and let each grain climb over its lifetime.
+  // Keep the launch position fixed and let each grain climb between audio updates.
   const int heads = m_host.headCount();
+  const double now = double(m_animation.nsecsElapsed()) * 1e-9;
   p.setRenderHint(QPainter::Antialiasing);
   p.setPen(Qt::NoPen);
-  for(int i = 0; i < heads; i++)
+  for(const auto& grain : m_grains)
   {
-    const auto [origin, progress] = m_host.headMotion(i);
-    const double x = std::clamp(origin * w, 3., std::max(3., w - 3.));
+    const double progress = std::clamp((now - grain.birth) / grain.seconds, 0., 1.);
+    const double x = std::clamp(grain.origin * w, 3., std::max(3., w - 3.));
     const double y = h - band - 8 - progress * std::max(0., h - 2 * band - 16);
-    const double fade = std::clamp(std::min(progress, 1. - progress) * 8., 0., 1.);
+    const double edge = std::clamp(std::min(progress, 1. - progress) * 8., 0., 1.);
+    const double gone = std::clamp((0.12 - (now - grain.lastSeen)) / 0.075, 0., 1.);
     QColor dot = pal.warn;
-    dot.setAlphaF(0.9 * fade);
+    dot.setAlphaF(0.9 * edge * gone);
     p.setBrush(dot);
     p.drawEllipse(QPointF(x, y), 3., 3.);
   }

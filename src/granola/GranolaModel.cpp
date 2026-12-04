@@ -361,6 +361,8 @@ void Granola::send_playheads(int frames, const GrainSource& cur)
       continue;
     ph.pos[ph.count] = uint16_t(std::lround(g.position() * playheads::pos_scale));
     ph.origin[ph.count] = uint16_t(std::lround(g.startPosition() * playheads::pos_scale));
+    ph.id[ph.count] = g.visual_id;
+    ph.milliseconds[ph.count] = uint16_t(std::clamp(g.lifetimeSamples() * 1000. / samplerate, 1., 65535.));
     ph.progress[ph.count] = uint16_t(std::lround(g.progress() * playheads::pos_scale));
     ph.amp[ph.count]
         = uint8_t(std::lround(std::clamp(g.m_last_win, 0., 1.) * playheads::amp_scale));
@@ -1127,6 +1129,7 @@ bool Granola::spawn(Grain& g, tick_plan& p) noexcept
   last_spawn_frames = gp.source.frames;
 
   g.set(std::move(gp));
+  g.visual_id = ++visual_id;
   if(!g.m_active)
     return false;
   grains_made++;

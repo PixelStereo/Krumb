@@ -6,6 +6,7 @@
 #include <QLineEdit>
 #include <QStringList>
 #include <QWidget>
+#include <QElapsedTimer>
 #include <bitset>
 #include <memory>
 #include <vector>
@@ -156,6 +157,7 @@ protected:
 
 private:
   void rebuild();
+  void updateGrains();
   std::size_t sourceFrames() const;
   double sourceRate() const;
   int sourceChannels() const;
@@ -176,6 +178,13 @@ private:
   uint64_t m_live_end{};
   std::size_t m_live_frames{};
   int m_live_refresh{};
+  struct VisualGrain
+  {
+    uint32_t id;
+    double origin, birth, seconds, lastSeen;
+  };
+  QElapsedTimer m_animation;
+  std::vector<VisualGrain> m_grains;
   std::vector<std::vector<float>> m_lo, m_hi; // per channel, per pixel column
   GrainSpread m_spread;                            // where the grains start, end and read
   SpreadSettings m_spread_key;
