@@ -1356,6 +1356,7 @@ void Granola::operator()(tick t)
       std::fill_n(outputs.audio.samples[j], t.frames, 0.);
     // Density as its values of the tick leave it, for the next tick
     density_at(std::numeric_limits<int>::max());
+    send_playheads(t.frames, cur);
     frames_run += t.frames;
     return;
   }

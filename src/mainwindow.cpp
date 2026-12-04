@@ -1052,7 +1052,8 @@ void MainWindow::updateEnabled()
 
 void MainWindow::showPeak()
 {
-  m_meter->setLevels(m_host, m_audio->channels());
+  const int channels = m_audio->channels();
+  m_meter->setLevels(m_host, channels > 0 ? channels : m_audio_settings.channels);
 }
 
 void MainWindow::startAudio()

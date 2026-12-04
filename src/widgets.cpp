@@ -225,6 +225,33 @@ void LevelMeter::paintEvent(QPaintEvent*)
     return std::clamp((20. * std::log10(std::max(double(level), 0.001)) + 60.) / 60., 0., 1.);
   };
   p.setFont(QFont(font().family(), 8));
+  if(m_channels <= 2)
+  {
+    const double row = double(height()) / m_channels;
+    for(int channel = 0; channel < m_channels; ++channel)
+    {
+      const auto& meter = m_levels[channel];
+      const QRectF slot(20., channel * row + 2., std::max(1., width() - 21.), row - 4.);
+      p.setPen(pal.muted);
+      p.drawText(QRectF(0., channel * row, 16., row), Qt::AlignVCenter | Qt::AlignRight,
+                 QString::number(channel + 1));
+      p.fillRect(slot, pal.dark);
+      QLinearGradient gradient(slot.left(), 0., slot.right(), 0.);
+      gradient.setColorAt(0., pal.ok);
+      gradient.setColorAt(0.82, pal.ok);
+      gradient.setColorAt(1., pal.warn);
+      p.fillRect(QRectF(slot.left(), slot.top(), slot.width() * fraction(meter.level), slot.height()), gradient);
+      if(meter.hold > 0.001f)
+      {
+        const double x = slot.left() + slot.width() * fraction(meter.hold);
+        p.setPen(pal.text);
+        p.drawLine(QPointF(x, slot.top()), QPointF(x, slot.bottom()));
+      }
+      if(meter.clip)
+        p.fillRect(QRectF(slot.right() - 5., slot.top(), 5., slot.height()), pal.bad);
+    }
+    return;
+  }
   for(int channel = 0; channel < m_channels; ++channel)
   {
     const auto& meter = m_levels[channel];
