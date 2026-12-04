@@ -14,7 +14,8 @@ void Library::finish()
   for(std::size_t i = 0; i < folder.size(); i++)
   {
     auto& s = *folder[i];
-    s.finish();
+    if(s.ptrs.empty())
+      s.finish();
     halp::sound_view v;
     v.name = names[i];
     v.data = s.ptrs.data();
@@ -26,8 +27,18 @@ void Library::finish()
     v.requested = &s.requested;
     views.push_back(v);
   }
-  if(file)
-    file->finish();
+  for(const auto& sound : {file, whiteNoise, pinkNoise})
+    if(sound && sound->ptrs.empty())
+      sound->finish();
+}
+
+std::shared_ptr<Sound> Library::singleSound(int source) const
+{
+  if(source == WhiteNoiseSource)
+    return whiteNoise;
+  if(source == PinkNoiseSource)
+    return pinkNoise;
+  return file;
 }
 
 bool Library::pinned() const
@@ -151,18 +162,26 @@ void Host::takeLibrary() noexcept
   m_lib = std::move(m_pending);
   m_has_pending.store(false, std::memory_order_release);
 
+  g->inputs.sounds.files = {std::span<const halp::sound_view>(m_lib->views), m_lib->folderPath, m_lib->generation};
+}
+
+void Host::applySound(int source) noexcept
+{
   auto& s = g->inputs.sound.soundfile;
-  if(m_lib->file && m_lib->file->channels() > 0)
+  const auto sound = m_lib ? m_lib->singleSound(source) : nullptr;
+  const auto data = sound && sound->frames() ? sound->ptrs.data() : nullptr;
+  if(s.data == data)
+    return;
+  if(data)
   {
-    s.data = m_lib->file->ptrs.data();
-    s.frames = int64_t(m_lib->file->frames());
-    s.channels = m_lib->file->channels();
-    s.rate = int32_t(m_lib->file->rate);
+    s.data = data;
+    s.frames = int64_t(sound->frames());
+    s.channels = sound->channels();
+    s.rate = int32_t(sound->rate);
   }
   else
     s = {};
-  g->inputs.sounds.files = {std::span<const halp::sound_view>(m_lib->views), m_lib->folderPath, m_lib->generation};
-  g->inputs.sound.update(*g); // asks for the outputs the sound needs
+  g->inputs.sound.update(*g);
 }
 
 void Host::applyParams() noexcept
@@ -174,7 +193,9 @@ void Host::applyParams() noexcept
     field.value = static_cast<E>(std::clamp(int(v(p)), 0, int(defs[p].max)));
   };
 
-  choice(Source, in.source);
+  const int source = int(v(Source));
+  in.source.value = static_cast<decltype(in.source.value)>(source == FolderSource);
+  applySound(source);
   in.sound_file.value = std::to_string(int(v(FolderIndex)));
   choice(SoundOrder, in.order);
   choice(ScanFolder, in.scan_folder);

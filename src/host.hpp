@@ -39,6 +39,8 @@ struct Sound
 struct Library
 {
   std::shared_ptr<Sound> file;
+  std::shared_ptr<Sound> whiteNoise, pinkNoise;
+  std::shared_ptr<Sound> singleSound(int source) const;
   std::string folderPath;
   std::vector<std::shared_ptr<Sound>> folder;
   std::vector<std::string> names;
@@ -92,6 +94,7 @@ public:
   void render(float* out, int frames, int channels) noexcept;
 
 private:
+  void applySound(int source) noexcept;
   void applyParams() noexcept;
   void takeLibrary() noexcept;
   void reserveOutputs(int n);

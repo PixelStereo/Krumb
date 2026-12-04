@@ -49,6 +49,8 @@ private:
   QString m_error;
 };
 
+std::shared_ptr<Sound> makeNoise(bool pink, int rate);
+
 //! Decodes sound files (whatever Qt Multimedia reads: WAV, AIFF, MP3, FLAC…)
 //! at \p rate, in all their channels
 class SoundLoader : public QObject

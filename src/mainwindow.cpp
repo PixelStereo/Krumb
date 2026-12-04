@@ -96,6 +96,7 @@ MainWindow::MainWindow()
   m_audio_settings.load();
   m_midi_name = QSettings().value("midi/input").toString();
   startAudio();
+  setLibrary(m_lib);
   openMidi();
 
   if(m_osc->start(0, 0))
@@ -105,6 +106,8 @@ MainWindow::MainWindow()
     auto lib = std::make_shared<Library>(*m_lib);
     lib->file = std::move(s);
     setLibrary(lib);
+    if(m_select_loaded_file && !m_remote.active())
+      set(Source, FileSource, From::Project);
   });
   connect(&m_loader, &SoundLoader::folderLoaded, this,
       [this](QString dir, std::vector<std::shared_ptr<Sound>> sounds) {
@@ -116,12 +119,12 @@ MainWindow::MainWindow()
         const bool quiet = (dir == m_quiet_folder);
         if(quiet)
           m_quiet_folder.clear();
-        if(!lib->folder.empty() && m_host.get(Source) < 0.5 && !quiet)
+        if(!lib->folder.empty() && !quiet)
         {
           if(m_remote.active())
             m_host.set(Source, 1);
           else
-            set(Source, 1, From::Panel);
+            set(Source, FolderSource, From::Project);
         }
       });
   connect(&m_loader, &SoundLoader::failed, this, [this](const QString& m) { statusBar()->showMessage(m, 8000); });
@@ -921,11 +924,11 @@ void MainWindow::updateEnabled()
     if(!isDeviation(def.id))
       on(def.id, true);
   m_window->setEnabled(!m_remote.active() || m_remote.online());
-  const bool folder = v(Source) > 0.5;
+  const bool folder = int(v(Source)) == FolderSource;
   on(FolderIndex, folder);
   on(SoundOrder, folder);
   on(ScanFolder, folder);
-  const bool sound = m_remote.active() || (m_lib && (m_lib->file || !m_lib->folder.empty()));
+  const bool sound = m_remote.active() || (m_lib && (folder ? !m_lib->folder.empty() : bool(m_lib->singleSound(int(v(Source))))));
   on(SrcChannels, sound);
   on(ChannelOffset, sound);
 
@@ -1052,7 +1055,10 @@ void MainWindow::audioSettings()
   m_audio_settings.save();
   startAudio();
   if(m_audio->rate() != before)
-    reloadSounds(); // the sounds are read at the rate of the output
+  {
+    setLibrary(std::make_shared<Library>(*m_lib));
+    reloadSounds();
+  }
   if(midi && midi->currentData().toString() != m_midi_name)
   {
     QMutexLocker lock(&m_midi_lock);
@@ -1078,8 +1084,9 @@ void MainWindow::chooseFolder()
   if(!d.isEmpty())
     loadFolder(d);
 }
-void MainWindow::loadFile(const QString& p)
+void MainWindow::loadFile(const QString& p, bool select)
 {
+  m_select_loaded_file = select;
   statusBar()->showMessage(tr("Reading %1…").arg(p));
   m_loader.loadFile(p, m_audio->rate());
 }
@@ -1094,13 +1101,19 @@ void MainWindow::loadFolder(const QString& d, bool select)
 void MainWindow::reloadSounds()
 {
   if(m_lib->file)
-    loadFile(QString::fromStdString(m_lib->file->path));
+    loadFile(QString::fromStdString(m_lib->file->path), false);
   if(!m_lib->folderPath.empty())
     loadFolder(QString::fromStdString(m_lib->folderPath), false);
 }
 
 void MainWindow::setLibrary(std::shared_ptr<Library> lib)
 {
+  const int rate = m_audio->rate() > 0 ? m_audio->rate() : 48000;
+  if(!lib->whiteNoise || lib->whiteNoise->rate != rate)
+  {
+    lib->whiteNoise = makeNoise(false, rate);
+    lib->pinkNoise = makeNoise(true, rate);
+  }
   m_lib = lib;
   m_host.setLibrary(std::make_shared<Library>(*lib));
   if(m_remote.active())
@@ -1113,8 +1126,9 @@ void MainWindow::setLibrary(std::shared_ptr<Library> lib)
 
 void MainWindow::showSound()
 {
-  std::shared_ptr<Sound> shown = m_lib->file;
-  if(m_host.get(Source) > 0.5 && !m_lib->folder.empty())
+  const int source = int(m_host.get(Source));
+  auto shown = m_lib->singleSound(source);
+  if(source == FolderSource && !m_lib->folder.empty())
   {
     int i = m_host.currentFile();
     if(i < 0 || i >= int(m_lib->folder.size()))
@@ -1377,7 +1391,7 @@ void MainWindow::readProject(const QString& dir)
   setLibrary(m_lib);
   const QDir root(dir);
   if(o.contains("file"))
-    loadFile(root.filePath(o["file"].toString()));
+    loadFile(root.filePath(o["file"].toString()), false);
   // The Source the project saved stays, whenever the folder is read
   if(o.contains("folder"))
     loadFolder(root.filePath(o["folder"].toString()), false);
