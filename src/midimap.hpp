@@ -60,7 +60,8 @@ public:
   InteractionRunner& runner() { return m_runner; }
 
 signals:
-  void changed();               // the list changed (a mapping learned, removed, edited)
+  void changed();               // the mapping list was replaced or resized
+  void fieldsEdited();          // an existing mapping was edited in the panel
   void learnedAs(quint64 id);   // a controller was learned
 
 private:

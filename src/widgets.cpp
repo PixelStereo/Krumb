@@ -500,7 +500,7 @@ WaveformView::WaveformView(Host& host, QWidget* parent)
 {
   m_animation.start();
   m_grains.reserve(2 * Host::heads);
-  setMinimumHeight(120);
+  setFixedHeight(sizeHint().height());
   setMouseTracking(true);
 }
 

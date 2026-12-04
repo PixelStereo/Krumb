@@ -65,7 +65,7 @@ int main(int argc, char** argv)
   parser.addOption(save);
   QCommandLineOption shot("screenshot", "Save the window to a PNG after a second, then quit", "file");
   parser.addOption(shot);
-  QCommandLineOption size("size", "Set the fixed window size, as 1216x720", "WxH");
+  QCommandLineOption size("size", "Set the initial window size, as 1216x720", "WxH");
   parser.addOption(size);
   QCommandLineOption dock("dock", "Open a dock (presets, midi or fx) after a third of a second, and tell the width of the controls before and after", "which");
   parser.addOption(dock);
@@ -79,7 +79,8 @@ int main(int argc, char** argv)
     if(wh.size() == 2)
       at = {wh[0].toInt(), wh[1].toInt()};
   }
-  w.setFixedSize(at.expandedTo(w.minimumSizeHint()));
+  w.setFixedWidth(at.expandedTo(w.minimumSizeHint()).width());
+  w.resize(at.expandedTo(w.minimumSizeHint()));
   w.show();
   a.setWindow(w);
   if(!parser.positionalArguments().isEmpty())

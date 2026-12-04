@@ -139,7 +139,7 @@ public:
   bool hasLiveInput() const { return bool(m_live); }
   void setLive(std::shared_ptr<Granola::LiveAudio> live, int seconds);
   void sync();
-  QSize sizeHint() const override { return {900, 300}; }
+  QSize sizeHint() const override { return {900, 135}; }
 signals:
   void valueEdited(int param, double value);
 

@@ -122,7 +122,7 @@ inline constexpr Def defs[Count] = {
   {GainDev, "output/gain_deviation", "Deviation", "Output", Kind::Float, 0, 1, 0, 2, 1, nullptr, nullptr, "How much quieter some grains are, down to -24 dB"},
   {Spread, "output/spread", "Spread", "Output", Kind::Float, 0, 2, 1, 2, 1, nullptr, nullptr, "0 in all outputs alike, 1 panned between two, 2 in a single one"},
   {ChannelMode, "output/channel_mode", "Channel mode", "Output", Kind::Choice, 0, 2, 0, 0, 1, "random,circular,perfile", "Random,Circular,Per file", "Which output each grain is at"},
-  {OutChannels, "output/outputs", "Outputs", "Output", Kind::Int, 0, 64, 2, 0, 1, nullptr, nullptr, "How many outputs the grains are spread over, 0 for as many as the sound channels read"},
+  {OutChannels, "output/outputs", "Outputs", "Output", Kind::Int, 0, 64, 2, 0, 1, nullptr, nullptr, "How many outputs the grains are spread over, limited by the active audio device. 0 follows the number of source channels."},
 
   {WinMode, "window/shape", "Window", "Window", Kind::Choice, 0, 2, 0, 0, 1, "beta,cos,kuma", "Beta,Cos,Kuma", "The family of fade shapes of each grain"},
   {WinX, "window/x", "Tilt", "Window", Kind::Float, 0, 1, 0.5, 2, 1, nullptr, nullptr, "Where the window peaks"},

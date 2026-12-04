@@ -29,6 +29,8 @@
 #include <QPainter>
 #include <QGridLayout>
 #include <QGroupBox>
+#include <QHeaderView>
+#include <QTreeWidget>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLineEdit>
@@ -43,6 +45,8 @@
 #include <QPushButton>
 #include <QProgressBar>
 #include <QUuid>
+#include <QUrl>
+#include <limits>
 #ifdef Q_OS_MACOS
 #include "microphone_mac.hpp"
 #include <QDesktopServices>
@@ -74,7 +78,124 @@ namespace
 QStringList split(const char* s) { return s ? QString(s).split(',') : QStringList{}; }
 QString path(const Def& d) { return QStringLiteral("/") + d.address; }
 
-pxs::core::tree::Preset migratePreset(pxs::core::tree::Preset preset)
+// A named object keeps its address when its position in an array changes.
+void visitFields(const QJsonValue& value, const QStringList& route,
+                 const std::function<void(const QStringList&, const QJsonValue&)>& visit)
+{
+  if(value.isObject())
+  {
+    const auto object = value.toObject();
+    for(auto field = object.begin(); field != object.end(); ++field)
+      if(field.key() != "id")
+        visitFields(field.value(), route + QStringList{field.key()}, visit);
+  }
+  else if(value.isArray())
+  {
+    const auto array = value.toArray();
+    for(qsizetype i = 0; i < array.size(); ++i)
+    {
+      const auto item = array.at(i);
+      const auto id = item.toObject().value("id").toString();
+      visitFields(item, route + QStringList{id.isEmpty() ? QString::number(i) : "@" + id}, visit);
+    }
+  }
+  else if(value.isBool() || value.isString() || value.isDouble())
+    visit(route, value);
+}
+
+qsizetype fieldIndex(const QJsonArray& array, const QString& segment)
+{
+  if(segment.startsWith('@'))
+  {
+    for(qsizetype i = 0; i < array.size(); ++i)
+      if(array.at(i).toObject().value("id").toString() == segment.mid(1))
+        return i;
+    return -1;
+  }
+  bool ok = false;
+  const auto i = segment.toLongLong(&ok);
+  return ok && i >= 0 && i < array.size() ? i : -1;
+}
+
+QJsonValue fieldValue(const QJsonValue& value, const QStringList& route, qsizetype depth = 0)
+{
+  if(depth == route.size())
+    return value;
+  const auto& segment = route.at(depth);
+  if(value.isObject())
+    return fieldValue(value.toObject().value(segment), route, depth + 1);
+  if(value.isArray())
+  {
+    const auto array = value.toArray();
+    const auto index = fieldIndex(array, segment);
+    if(index >= 0)
+      return fieldValue(array.at(index), route, depth + 1);
+  }
+  return {};
+}
+
+QJsonValue replaceField(const QJsonValue& value, const QStringList& route,
+                        const QJsonValue& replacement, qsizetype depth = 0)
+{
+  if(depth == route.size())
+    return replacement;
+  const auto& segment = route.at(depth);
+  if(value.isObject())
+  {
+    auto object = value.toObject();
+    if(object.contains(segment))
+      object[segment] = replaceField(object.value(segment), route, replacement, depth + 1);
+    return object;
+  }
+  if(value.isArray())
+  {
+    auto array = value.toArray();
+    const auto index = fieldIndex(array, segment);
+    if(index >= 0)
+      array.replace(index, replaceField(array.at(index), route, replacement, depth + 1));
+    return array;
+  }
+  return value;
+}
+
+std::string fieldAddress(std::string prefix, const QStringList& route)
+{
+  for(const auto& segment : route)
+    prefix += "/" + QUrl::toPercentEncoding(segment.startsWith('@') ? segment.mid(1) : segment).toStdString();
+  return prefix;
+}
+
+QJsonObject snapshotState(const std::string& value)
+{
+  const auto args = QJsonDocument::fromJson(QByteArray::fromStdString(value)).array();
+  return args.isEmpty() ? QJsonObject{} : QJsonDocument::fromJson(args.at(0).toString().toUtf8()).object();
+}
+
+void expandLegacyPreset(pxs::core::tree::Preset& preset, const char* path, const char* prefix, bool effects)
+{
+  const auto entry = preset.values.find(path);
+  if(entry == preset.values.end())
+    return;
+  auto state = snapshotState(entry->second);
+  if(state.isEmpty())
+    return;
+  if(effects)
+    state = FxPanel::withEffectIds(state);
+  entry->second = pxs::convert::toJsonText(QJsonArray{QString::fromUtf8(QJsonDocument(state).toJson(QJsonDocument::Compact))});
+  visitFields(state, {}, [&](const QStringList& route, const QJsonValue& value) {
+    if(effects && route.last() == "kind")
+      return;
+    const auto address = fieldAddress(prefix, route);
+    if(preset.values.try_emplace(address, pxs::convert::toJsonText(QJsonArray{value})).second)
+    {
+      preset.times[address] = preset.timeAt(path);
+      preset.delays[address] = preset.delayAt(path);
+      preset.curves[address] = preset.curveAt(path);
+    }
+  });
+}
+
+pxs::core::tree::Preset migratePreset(pxs::core::tree::Preset preset, bool expandSnapshots)
 {
   const auto address = [](const std::string& path) {
     if(path == "/krumb")
@@ -102,6 +223,11 @@ pxs::core::tree::Preset migratePreset(pxs::core::tree::Preset preset)
   migrate(preset.curves);
   for(auto& action : preset.actions)
     action.address = address(action.address);
+  if(expandSnapshots)
+  {
+    expandLegacyPreset(preset, "/mapping/state", "/mapping/parameters", false);
+    expandLegacyPreset(preset, "/effects/chain", "/effects/parameters", true);
+  }
   return preset;
 }
 
@@ -223,7 +349,9 @@ MainWindow::MainWindow()
 
   connect(&m_timer, &QTimer::timeout, this, [this] {
     m_host.collect();
-    m_map->tick(std::min(0.1, double(m_tick.restart()) / 1000.));
+    const double elapsed = double(m_tick.restart()) / 1000.;
+    m_map->tick(std::min(0.1, elapsed));
+    m_preset_playback.advance(m_tree, elapsed);
     if(m_map_selected && m_map_chip->isChecked())
     {
       InteractionTelemetry t;
@@ -392,10 +520,14 @@ void MainWindow::build()
   auto* root = new QVBoxLayout(m_controls);
   root->setContentsMargins(6, 6, 6, 6);
   root->setSpacing(5);
-  setCentralWidget(central);
+  auto* sections = new QSplitter(Qt::Vertical);
+  sections->setHandleWidth(5);
+  sections->setChildrenCollapsible(false);
+  sections->addWidget(central);
+  setCentralWidget(sections);
 
   m_wave = new WaveformView(m_host);
-  m_wave->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+  m_wave->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   connect(m_wave, &WaveformView::valueEdited, this, [this](int p, double v) { set(P(p), v, From::Panel); });
 
   // A caption over a widget, the caption being what updateEnabled greys with it
@@ -477,16 +609,18 @@ void MainWindow::build()
   srow->addWidget(separator());
 
   m_presets = new pxs::presetview::PresetView(m_tree, nullptr, this);
-  if(auto* panes = m_presets->findChild<QSplitter*>(QString(), Qt::FindDirectChildrenOnly);
-     panes && panes->count() == 2)
+  m_presets->setRecaller([this](int index) { return recallPreset(index); });
+  if(auto* fields = m_presets->inspector()->findChild<QTreeWidget*>())
   {
-    panes->setOrientation(Qt::Vertical);
-    panes->setChildrenCollapsible(false);
-    panes->widget(0)->setMaximumHeight(210);
-    panes->setSizes({165, 500});
-    panes->setStretchFactor(0, 0);
-    panes->setStretchFactor(1, 1);
+    fields->header()->resizeSection(0, 250);
+    fields->header()->setSectionResizeMode(1, QHeaderView::Stretch);
   }
+  m_presets->setMinimumHeight(300);
+  m_presets->setMaximumHeight(600);
+  sections->addWidget(m_presets);
+  sections->setStretchFactor(0, 0);
+  sections->setStretchFactor(1, 1);
+  m_presets->hide();
   m_preset_button = new QToolButton;
   m_preset_button->setText(tr("Presets"));
   m_preset_button->setPopupMode(QToolButton::InstantPopup);
@@ -512,19 +646,24 @@ void MainWindow::build()
   srow->addWidget(separator());
 
   {
-    auto labels = split(defs[Source].labels);
-    labels.removeAt(CaptureSource);
+    constexpr std::array sources{FileSource, FolderSource, LiveSource, WhiteNoiseSource, PinkNoiseSource};
+    const auto sourceLabels = split(defs[Source].labels);
+    QStringList labels;
+    for(const auto source : sources)
+      labels.append(sourceLabels.at(source));
     auto* c = new ChoiceField(labels);
     c->setFixedHeight(field_h);
     c->setMinimumWidth(100);
     c->setToolTip(tr("Choose a sound source. Use Freeze history to hold the live input."));
-    connect(c, &ChoiceField::activated, this, [this](int index) {
-      const int source = index == CaptureSource
-          ? (!m_remote.active() && m_history_frozen ? CaptureSource : LiveSource) : index;
+    connect(c, &ChoiceField::activated, this, [this, sources](int index) {
+      auto source = sources.at(std::size_t(index));
+      if(source == LiveSource && !m_remote.active() && m_history_frozen)
+        source = CaptureSource;
       set(Source, source, From::Panel);
     });
-    m_refresh[Source] = [c](double source) {
-      c->setIndex(std::min(int(source), int(CaptureSource)));
+    m_refresh[Source] = [c, sources](double source) {
+      const auto item = int(source) == CaptureSource ? LiveSource : SoundSource(int(source));
+      c->setIndex(int(std::find(sources.begin(), sources.end(), item) - sources.begin()));
     };
     m_widget[Source] = c;
     srow->addWidget(captioned(c, defs[Source].label, Source));
@@ -575,7 +714,7 @@ void MainWindow::build()
   m_fx_chip->setToolTip(tr("Show the output effects (Cmd E)"));
   srow->addWidget(m_fx_chip);
   root->addWidget(top);
-  root->addWidget(m_wave, 1);
+  root->addWidget(m_wave);
 
   m_capture_strip = frame("footer");
   auto* capture = new QHBoxLayout(m_capture_strip);
@@ -790,6 +929,7 @@ void MainWindow::build()
   outputMeters->setLayout(level);
   outputMeters->setFixedWidth(180);
   bar->addWidget(outputMeters);
+  root->addStretch(1);
   root->addWidget(foot);
 
   m_drawer = new QWidget(central);
@@ -800,7 +940,6 @@ void MainWindow::build()
   drawerLayout->setContentsMargins(4, 4, 4, 4);
   m_drawer_tabs = new QTabWidget;
   drawerLayout->addWidget(m_drawer_tabs);
-  m_drawer_tabs->addTab(m_presets, tr("Presets"));
   m_drawer_tabs->addTab(buildMidiPanel(), tr("MIDI mapping"));
   m_fx_panel = new FxPanel(m_host);
   m_drawer_tabs->addTab(m_fx_panel, tr("Effects"));
@@ -808,7 +947,7 @@ void MainWindow::build()
   close->setText(QStringLiteral("×"));
   close->setAccessibleName(tr("Close drawer"));
   m_drawer_tabs->setCornerWidget(close);
-  connect(close, &QToolButton::clicked, this, [this] { setDrawerOpen(0, false); });
+  connect(close, &QToolButton::clicked, this, [this] { setDrawerOpen(1, false); });
   connect(m_drawer_tabs, &QTabWidget::currentChanged, this, &MainWindow::syncDrawerButtons);
   connect(m_library_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(0, on); });
   connect(m_map_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(1, on); });
@@ -875,9 +1014,26 @@ void MainWindow::fillPresetMenu()
 
 void MainWindow::setDrawerOpen(int tab, bool on)
 {
+  if(tab == 0)
+  {
+    if(on == m_presets->isHidden())
+    {
+      auto* sections = static_cast<QSplitter*>(centralWidget());
+      const int topHeight = sections->widget(0)->height();
+      if(!on)
+        m_preset_height = m_presets->height();
+      const int delta = m_preset_height + sections->handleWidth();
+      m_presets->setVisible(on);
+      resize(width(), height() + (on ? delta : -delta));
+      if(on)
+        sections->setSizes({topHeight, m_preset_height});
+    }
+    syncDrawerButtons();
+    return;
+  }
   const bool wasOpen = !m_drawer->isHidden();
   if(on)
-    m_drawer_tabs->setCurrentIndex(tab);
+    m_drawer_tabs->setCurrentIndex(tab - 1);
 
   if(on != wasOpen)
   {
@@ -911,8 +1067,8 @@ void MainWindow::setDrawerOpen(int tab, bool on)
 
 void MainWindow::syncDrawerButtons()
 {
-  const int tab = m_drawer->isHidden() ? -1 : m_drawer_tabs->currentIndex();
-  m_library_chip->setChecked(tab == 0);
+  const int tab = m_drawer->isHidden() ? -1 : m_drawer_tabs->currentIndex() + 1;
+  m_library_chip->setChecked(!m_presets->isHidden());
   m_map_chip->setChecked(tab == 1);
   m_fx_chip->setChecked(tab == 2);
 }
@@ -930,6 +1086,137 @@ std::vector<std::pair<QString, QString>> MainWindow::scopes() const
   result.emplace_back(QStringLiteral("/mapping"), tr("Mapping"));
   result.emplace_back(QStringLiteral("/effects"), tr("Effects"));
   return result;
+}
+
+void MainWindow::queueParameterSync()
+{
+  if(m_parameter_sync_pending)
+    return;
+  m_parameter_sync_pending = true;
+  QTimer::singleShot(0, this, [this] {
+    m_parameter_sync_pending = false;
+    syncParameterTree();
+  });
+}
+
+void MainWindow::syncParameterTree()
+{
+  using Parameter = pxs::core::tree::Parameter;
+  using Type = Parameter::Type;
+  std::map<std::string, QJsonValue> current;
+  const auto publish = [&](bool effects, const char* prefix, const QJsonObject& state) {
+    visitFields(state, {}, [&](const QStringList& route, const QJsonValue& value) {
+      const auto address = fieldAddress(prefix, route);
+      current.emplace(address, value);
+      const auto old = m_dynamic_parameters.find(address);
+      if(old != m_dynamic_parameters.end() && old->second.type() == value.type())
+      {
+        if(old->second != value)
+          m_tree.changed(address);
+        return;
+      }
+      if(old != m_dynamic_parameters.end())
+        m_tree.remove(address);
+
+      const bool integral = !effects && value.isDouble() && std::abs(value.toDouble()) <= std::numeric_limits<int>::max()
+                            && std::trunc(value.toDouble()) == value.toDouble()
+                            && (route.last() == "channel" || route.last() == "number" || route.last() == "argument");
+      const auto type = value.isBool() ? Type::Bool : value.isString() ? Type::Text : integral ? Type::Int : Type::Float;
+      auto parameter = std::make_unique<Parameter>(address, route.last().toStdString(), type);
+      if(value.isDouble() && (!effects || !m_fx_panel->configureField(route, *parameter)))
+        parameter->range(-1.e12, 1.e12).unbounded();
+      const bool readOnly = effects && route.last() == "kind";
+      if(readOnly)
+        parameter->readOnly();
+      parameter->bind(
+          [this, effects, route] {
+            return pxs::convert::fromJson(fieldValue(effects ? m_fx_panel->state() : m_map->toJson(), route));
+          },
+          [this, effects, route, readOnly](const pxs::core::Value& input) {
+            if(readOnly)
+              return;
+            const auto value = pxs::convert::toJson(input);
+            if(value.isNull() || (value.isDouble() && !std::isfinite(value.toDouble())))
+              return;
+            if(effects)
+              m_fx_panel->writeField(route, value);
+            else
+            {
+              const auto state = m_map->toJson();
+              if(fieldValue(state, route) != value)
+                m_map->load(replaceField(state, route, value).toObject(), nullptr);
+            }
+          });
+      m_tree.add(address, std::move(parameter));
+    });
+    if(effects)
+      for(const auto item : state.value("effects").toArray())
+      {
+        const auto effect = item.toObject();
+        const auto address = fieldAddress(prefix, {"effects", "@" + effect.value("id").toString()});
+        if(auto* node = m_tree.find(address))
+          node->label = effect.value("kind").toString().toStdString();
+      }
+  };
+  publish(false, "/mapping/parameters", m_map->toJson());
+  publish(true, "/effects/parameters", m_fx_panel->state());
+  for(const auto& [address, value] : m_dynamic_parameters)
+    if(!current.contains(address))
+    {
+      m_tree.remove(address);
+      auto parent = address.substr(0, address.rfind('/'));
+      while(parent != "/effects" && parent != "/mapping")
+      {
+        const auto* node = m_tree.find(parent);
+        if(!node || node->access || !node->children().empty())
+          break;
+        m_tree.remove(parent);
+        parent.resize(parent.rfind('/'));
+      }
+    }
+  m_dynamic_parameters = std::move(current);
+}
+
+bool MainWindow::recallPreset(int index)
+{
+  auto preset = m_presets->presets().at(std::size_t(index));
+  for(const std::string path : {"/effects/chain", "/mapping/state"})
+  {
+    const auto entry = preset.values.find(path);
+    if(entry == preset.values.end())
+      continue;
+    const auto saved = snapshotState(entry->second);
+    if(saved.isEmpty())
+      continue;
+    const bool effects = path == "/effects/chain";
+    const char* prefix = effects ? "/effects/parameters" : "/mapping/parameters";
+    const auto live = effects ? m_fx_panel->state() : m_map->toJson();
+    QJsonValue restored = saved;
+    bool hasFields = false;
+    visitFields(saved, {}, [&](const QStringList& route, const QJsonValue& value) {
+      if(!preset.values.contains(fieldAddress(prefix, route)))
+        return;
+      hasFields = true;
+      // Preserve the starting value of controls that will be recalled individually.
+      const auto current = fieldValue(live, route);
+      if(current.type() == value.type())
+        restored = replaceField(restored, route, current);
+    });
+    if(!hasFields)
+      continue; // Old presets still recall their original snapshot with the library's timing.
+    const auto* node = m_tree.find(path);
+    if(node && !node->locked && restored.toObject() != live)
+    {
+      if(effects)
+        m_fx_panel->restore(restored.toObject());
+      else
+        m_map->load(restored.toObject(), nullptr);
+    }
+    preset.removeParameter(path);
+  }
+  syncParameterTree();
+  m_preset_playback.start(m_tree, preset);
+  return true;
 }
 
 void MainWindow::declare()
@@ -1006,6 +1293,10 @@ void MainWindow::declare()
            [this](const QJsonObject& state) { m_map->load(state, nullptr); });
   addState("/effects/chain", "Effect chain", [this] { return m_fx_panel->state(); },
            [this](const QJsonObject& state) { m_fx_panel->restore(state); });
+  connect(m_map.get(), &MidiMap::changed, this, &MainWindow::queueParameterSync);
+  connect(m_map.get(), &MidiMap::fieldsEdited, this, &MainWindow::queueParameterSync);
+  m_fx_panel->changed = [this] { queueParameterSync(); };
+  syncParameterTree();
 
   m_tree.addAction("/play/trigger", "N", [this](const pxs::core::ValueList&) {
     trigger();
@@ -1103,8 +1394,9 @@ void MainWindow::setBelaMode(bool active)
     for(int key = 0; key < 128; ++key)
       m_host.midi(0x80, uint8_t(key), 0);
     m_audio->stop();
-    if(m_drawer_tabs->currentIndex() != 1)
-      setDrawerOpen(0, false);
+    setDrawerOpen(0, false);
+    if(m_drawer_tabs->currentIndex() == 1)
+      setDrawerOpen(2, false);
   }
   else
   {
@@ -1125,8 +1417,7 @@ void MainWindow::setBelaMode(bool active)
   updateCapture();
   m_library_action->setEnabled(!active);
   m_library_chip->setEnabled(!active);
-  m_drawer_tabs->setTabEnabled(0, !active);
-  m_drawer_tabs->setTabEnabled(2, !active);
+  m_drawer_tabs->setTabEnabled(1, !active);
   m_fx_chip->setEnabled(!active);
   m_preset_button->setEnabled(!active);
   m_wave->setVisible(!active);
@@ -1243,9 +1534,15 @@ void MainWindow::showPeak()
 void MainWindow::startAudio()
 {
   if(!m_audio->start(m_audio_settings))
+  {
+    m_status->setText(tr("Audio output unavailable"));
     statusBar()->showMessage(m_audio->error(), 10000);
+  }
+  else if(m_audio->channels() != m_audio_settings.channels)
+    m_status->setText(tr("%1 Hz · %2 output channels (%3 requested)")
+                          .arg(m_audio->rate()).arg(m_audio->channels()).arg(m_audio_settings.channels));
   else
-    m_status->setText(tr("%1 Hz, %2 channels").arg(m_audio->rate()).arg(m_audio->channels()));
+    m_status->setText(tr("%1 Hz · %2 output channels").arg(m_audio->rate()).arg(m_audio->channels()));
 }
 
 // One listener for every controller: the notes go to the keyboard of the input chosen in the settings, the rest to the mappings
@@ -1313,8 +1610,23 @@ void MainWindow::audioSettings()
     rate->addItem(QString("%1 Hz").arg(r), r);
   rate->setCurrentIndex(std::max(0, rate->findData(m_audio_settings.rate)));
   auto* channels = new QSpinBox;
-  channels->setRange(1, 64);
+  channels->setRange(1, Host::meteredOutputs);
   channels->setValue(m_audio_settings.channels);
+  const auto selectedOutput = [device] {
+    const auto id = device->currentData().toByteArray();
+    for(const auto& candidate : QMediaDevices::audioOutputs())
+      if(candidate.id() == id)
+        return candidate;
+    return QMediaDevices::defaultAudioOutput();
+  };
+  auto* outputLimit = new QLabel;
+  const auto showOutputLimit = [outputLimit, selectedOutput] {
+    const auto output = selectedOutput();
+    outputLimit->setText(output.isNull() ? tr("No audio output")
+        : tr("%1 · up to %2 output channels").arg(output.description()).arg(output.maximumChannelCount()));
+  };
+  connect(device, &QComboBox::currentIndexChanged, &dlg, showOutputLimit);
+  showOutputLimit();
   auto* buffer = new QSpinBox;
   buffer->setRange(5, 500);
   buffer->setSuffix(" ms");
@@ -1322,6 +1634,7 @@ void MainWindow::audioSettings()
   form->addRow(tr("Output device"), device);
   form->addRow(tr("Sample rate"), rate);
   form->addRow(tr("Output channels"), channels);
+  form->addRow(QString{}, outputLimit);
   form->addRow(tr("Buffer"), buffer);
   form->addRow(tr("Input device"), input);
   form->addRow(tr("Input channels"), inputChannels);
@@ -1344,12 +1657,7 @@ void MainWindow::audioSettings()
   if(dlg.exec() != QDialog::Accepted)
     return;
 
-  const auto outputId = device->currentData().toByteArray();
-  auto selectedOutput = QMediaDevices::defaultAudioOutput();
-  for(const auto& candidate : QMediaDevices::audioOutputs())
-    if(candidate.id() == outputId)
-      selectedOutput = candidate;
-  const int outputCount = std::min(channels->value(), std::max(1, selectedOutput.maximumChannelCount()));
+  const int outputCount = std::min(channels->value(), std::max(1, selectedOutput().maximumChannelCount()));
   if(!m_fx_panel->supportsOutputCount(outputCount))
   {
     QMessageBox::information(this, tr("Audio and MIDI"),
@@ -1692,6 +2000,7 @@ void MainWindow::newProject()
   m_history_frozen = false;
   for(const Def& d : defs)
     set(d.id, d.def, From::Project);
+  m_preset_playback.clear();
   m_presets->setPresets({});
   m_fx_panel->restore({});
   m_map->clear();
@@ -1939,6 +2248,7 @@ bool MainWindow::saveProject(bool ask, bool collect)
   for(const auto& p : m_presets->presets())
     presets.append(QJsonDocument::fromJson(QByteArray::fromStdString(p.toJson())).object());
   o["presets"] = presets;
+  o["parameter_presets"] = true;
 
   // All of project.json or the one there before, never half of it
   QSaveFile f(root.filePath("project.json"));
@@ -1997,7 +2307,9 @@ void MainWindow::readProject(const QString& dir)
   std::vector<pxs::core::tree::Preset> presets;
   for(const auto& v : o["presets"].toArray())
     presets.push_back(migratePreset(pxs::core::tree::Preset::fromJson(
-        QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact).toStdString())));
+        QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact).toStdString()),
+        !o["parameter_presets"].toBool()));
+  m_preset_playback.clear();
   m_presets->setPresets(presets);
 
   m_loader.invalidate();
@@ -2236,6 +2548,11 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* e)
           return true;
         }
         if(auto* w = qobject_cast<QWidget*>(obj); w && (w == m_drawer || m_drawer->isAncestorOf(w)))
+        {
+          setDrawerOpen(1, false);
+          return true;
+        }
+        if(auto* w = qobject_cast<QWidget*>(obj); w && (w == m_presets || m_presets->isAncestorOf(w)))
         {
           setDrawerOpen(0, false);
           return true;
