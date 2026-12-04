@@ -55,6 +55,7 @@ private:
 
 std::shared_ptr<Sound> soundAtRate(const std::shared_ptr<Sound>& sound, int rate);
 bool writeWave(const Sound& sound, const QString& path);
+std::shared_ptr<Sound> readCaptureWave(const QString& path);
 
 class AudioInput : public QObject
 {
@@ -63,12 +64,14 @@ public:
   using QObject::QObject;
   bool start(const AudioSettings& settings);
   void stop();
+  QByteArray deviceId() const { return m_device_id; }
   bool active() const { return bool(m_source); }
   bool recording() const { return m_recording; }
   void startRecording();
   std::shared_ptr<Sound> finishRecording();
   std::shared_ptr<Sound> recent(int seconds) const;
   double bufferedSeconds() const;
+  double recordedSeconds() const;
   const auto& history() const { return m_history; }
   float takePeak() { return std::exchange(m_peak, 0.f); }
   QString error() const { return m_error; }
@@ -83,7 +86,7 @@ private:
   std::unique_ptr<QAudioSource> m_source;
   QIODevice* m_stream{};
   QAudioFormat m_format;
-  QByteArray m_pending;
+  QByteArray m_pending, m_device_id;
   std::shared_ptr<Granola::LiveAudio> m_history;
   std::vector<float> m_take;
   int m_channels{};
@@ -101,18 +104,18 @@ class SoundLoader : public QObject
   Q_OBJECT
 public:
   explicit SoundLoader(QObject* parent = nullptr) : QObject(parent) { }
-  void loadFile(const QString& path, double rate);
+  void loadFile(const QString& path, double rate, bool select = true);
   //! Every sound of a folder, in natural order
-  void loadCapture(const QString& path, double rate);
-  void loadFolder(const QString& dir, double rate);
+  void loadFolder(const QString& dir, double rate, bool select = true);
+  void invalidate() { ++m_file_request; ++m_folder_request; }
   static QStringList extensions();
 signals:
-  void captureLoaded(std::shared_ptr<Sound> sound);
-  void fileLoaded(std::shared_ptr<Sound> sound);
-  void folderLoaded(QString dir, std::vector<std::shared_ptr<Sound>> sounds);
+  void fileLoaded(std::shared_ptr<Sound> sound, bool select);
+  void folderLoaded(QString dir, std::vector<std::shared_ptr<Sound>> sounds, bool select);
   void failed(QString message);
 
 private:
+  uint64_t m_file_request{}, m_folder_request{};
   void decode(const QString& path, double rate, std::function<void(std::shared_ptr<Sound>)> done);
 };
 }

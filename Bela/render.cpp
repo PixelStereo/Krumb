@@ -173,15 +173,16 @@ void configure(BelaContext* context)
 
   auto library = std::make_shared<app::Library>();
   auto budget = std::size_t{64} * 1024 * 1024 / sizeof(float);
-  if(engine->get(app::Source) == 0 && sample.empty())
+  const int source = int(engine->get(app::Source));
+  if(source == app::FileSource && sample.empty())
     throw std::runtime_error("set sample in krumb.conf");
-  if(engine->get(app::Source) == 1 && folder.empty())
+  if(source == app::FolderSource && folder.empty())
     throw std::runtime_error("set folder in krumb.conf for sound/source=folder");
-  if(engine->get(app::Source) == app::CaptureSource)
+  if(source == app::CaptureSource)
     throw std::runtime_error("use an exported WAV as the sample for Bela");
   if(historySeconds && !context->audioInChannels)
     throw std::runtime_error("Bela audio input is unavailable");
-  if(engine->get(app::Source) == app::LiveSource && !historySeconds)
+  if(source == app::LiveSource && !historySeconds)
     throw std::runtime_error("set live_history in krumb.conf for sound/source=live");
   if(historySeconds)
   {

@@ -12,6 +12,7 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <cmath>
 
 namespace app
 {
@@ -191,6 +192,66 @@ bool writeWave(const Sound& sound, const QString& path)
   return out.status() == QDataStream::Ok && file.commit();
 }
 
+std::shared_ptr<Sound> readCaptureWave(const QString& path)
+{
+  QFile file(path);
+  if(!file.open(QIODevice::ReadOnly) || file.read(4) != "RIFF" || !file.seek(8) || file.read(4) != "WAVE")
+    return {};
+
+  QDataStream in(&file);
+  in.setByteOrder(QDataStream::LittleEndian);
+  in.setFloatingPointPrecision(QDataStream::SinglePrecision);
+  quint16 format{}, channels{}, bits{}, alignment{};
+  quint32 rate{};
+  while(file.bytesAvailable() >= 8)
+  {
+    const auto id = file.read(4);
+    quint32 length{};
+    in >> length;
+    if(length > file.bytesAvailable())
+      return {};
+    const auto next = file.pos() + length + (length & 1);
+    if(id == "fmt " && length >= 16)
+    {
+      quint32 byteRate{};
+      in >> format >> channels >> rate >> byteRate >> alignment >> bits;
+    }
+    else if(id == "data")
+    {
+      if(format != 3 || channels < 1 || channels > 8 || rate < 1 || rate > 768000
+         || bits != 32 || alignment != channels * 4 || length % alignment != 0
+         || length < 8u * alignment || length > 128u * 1024u * 1024u)
+        return {};
+      auto sound = std::make_shared<Sound>();
+      sound->path = path.toStdString();
+      sound->rate = rate;
+      sound->data.assign(channels, std::vector<float>(length / alignment));
+      for(std::size_t start = 0; start < sound->frames(); start += 4096)
+      {
+        const auto frames = std::min<std::size_t>(4096, sound->frames() - start);
+        const auto bytes = file.read(qint64(frames * alignment));
+        if(bytes.size() != qint64(frames * alignment))
+          return {};
+        QDataStream samples(bytes);
+        samples.setByteOrder(QDataStream::LittleEndian);
+        samples.setFloatingPointPrecision(QDataStream::SinglePrecision);
+        for(std::size_t frame = start; frame < start + frames; ++frame)
+          for(auto& channel : sound->data)
+          {
+            float sample{};
+            samples >> sample;
+            channel[frame] = std::isfinite(sample) ? sample : 0.f;
+          }
+      }
+      sound->finish();
+      return sound;
+    }
+    if(!file.seek(next))
+      return {};
+  }
+  return {};
+}
+
 bool AudioInput::start(const AudioSettings& settings)
 {
   stop();
@@ -215,7 +276,7 @@ bool AudioInput::start(const AudioSettings& settings)
   if(device.isFormatSupported(requested))
     m_format = requested;
 
-  if(!m_format.isValid() || m_format.channelCount() < 1)
+  if(!m_format.isValid() || m_format.channelCount() < 1 || m_format.sampleRate() > 192000)
   {
     m_error = tr("Unsupported audio input format");
     return false;
@@ -247,6 +308,7 @@ bool AudioInput::start(const AudioSettings& settings)
     }
   }, Qt::QueuedConnection);
   m_channels = channels;
+  m_device_id = device.id();
   read();
   return true;
 }
@@ -290,7 +352,8 @@ void AudioInput::read()
     const auto* frame = m_pending.constData() + i * bytesPerFrame;
     for(int c = 0; c < m_channels; ++c)
     {
-      const float sample = m_format.normalizedSampleValue(frame + c * bytesPerSample);
+      const float input = m_format.normalizedSampleValue(frame + c * bytesPerSample);
+      const float sample = std::isfinite(input) ? input : 0.f;
       m_history->write(m_written, c, sample);
       m_peak = std::max(m_peak, std::abs(sample));
       if(m_recording && m_take.size() < m_maxTake)
@@ -307,6 +370,11 @@ void AudioInput::read()
 double AudioInput::bufferedSeconds() const
 {
   return m_history ? double(m_history->available(m_written, 20)) / m_history->rate : 0.;
+}
+
+double AudioInput::recordedSeconds() const
+{
+  return m_recording ? double(m_take.size() / m_channels) / m_format.sampleRate() : 0.;
 }
 
 std::shared_ptr<Sound> AudioInput::makeSound(uint64_t startFrame, std::size_t frames, bool recording) const
@@ -448,24 +516,18 @@ void SoundLoader::decode(
   decoder->start();
 }
 
-void SoundLoader::loadFile(const QString& path, double rate)
+void SoundLoader::loadFile(const QString& path, double rate, bool select)
 {
-  decode(path, rate, [this](std::shared_ptr<Sound> s) {
-    if(s)
-      emit fileLoaded(std::move(s));
+  const auto request = ++m_file_request;
+  decode(path, rate, [this, request, select](std::shared_ptr<Sound> s) {
+    if(s && request == m_file_request)
+      emit fileLoaded(std::move(s), select);
   });
 }
 
-void SoundLoader::loadCapture(const QString& path, double rate)
+void SoundLoader::loadFolder(const QString& dir, double rate, bool select)
 {
-  decode(path, rate, [this](std::shared_ptr<Sound> sound) {
-    if(sound)
-      emit captureLoaded(std::move(sound));
-  });
-}
-
-void SoundLoader::loadFolder(const QString& dir, double rate)
-{
+  const auto request = ++m_folder_request;
   QStringList filters;
   for(const auto& e : extensions())
     filters << "*." + e;
@@ -483,14 +545,16 @@ void SoundLoader::loadFolder(const QString& dir, double rate)
   auto state = std::make_shared<State>();
   state->files = files;
   auto step = std::make_shared<std::function<void()>>();
-  *step = [this, dir, rate, state, step] {
+  *step = [this, dir, rate, state, request, select, weak = std::weak_ptr(step)] {
+    if(request != m_folder_request)
+      return;
     if(state->at >= state->files.size())
     {
-      emit folderLoaded(dir, std::move(state->sounds));
+      emit folderLoaded(dir, std::move(state->sounds), select);
       return;
     }
     const QString name = state->files[state->at++];
-    decode(QDir(dir).filePath(name), rate, [state, step](std::shared_ptr<Sound> s) {
+    decode(QDir(dir).filePath(name), rate, [state, step = weak.lock()](std::shared_ptr<Sound> s) {
       if(s)
         state->sounds.push_back(std::move(s));
       (*step)();

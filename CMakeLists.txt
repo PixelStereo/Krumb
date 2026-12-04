@@ -41,13 +41,14 @@ target_link_libraries(Krumb PRIVATE
   pxs::oscquery pxs::oscclient pxs::presetview pxs::midi pxs::filterview)
 
 # What the loader makes of a file: ninja loader_test && ./loader_test file.wav [rate]
-add_executable(loader_test EXCLUDE_FROM_ALL tests/loader_test.cpp src/audio.cpp src/host.cpp
+add_executable(loader_test tests/loader_test.cpp src/audio.cpp src/host.cpp
   src/granola/GranolaModel.cpp src/granola/grain.cpp)
 target_include_directories(loader_test PRIVATE src/compat src/granola)
 target_link_libraries(loader_test PRIVATE Qt6::Core Qt6::Multimedia)
 
 # The processor and its host, without Qt: ctest
 enable_testing()
+add_test(NAME capture_wav COMMAND loader_test --capture-roundtrip)
 add_executable(host_test tests/host_test.cpp src/host.cpp src/granola/GranolaModel.cpp src/granola/grain.cpp)
 target_include_directories(host_test PRIVATE src/compat src/granola)
 add_test(NAME host COMMAND host_test)

@@ -45,6 +45,7 @@
 #endif
 #include <QSaveFile>
 #include <QShortcut>
+#include <QScreen>
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QTabWidget>
@@ -112,31 +113,38 @@ MainWindow::MainWindow()
     armInput(false);
     statusBar()->showMessage(error, 8000);
   });
+  auto* devices = new QMediaDevices(this);
+  connect(devices, &QMediaDevices::audioInputsChanged, this, [this] {
+    if(!m_input.active())
+      return;
+    const auto inputs = QMediaDevices::audioInputs();
+    if(std::none_of(inputs.begin(), inputs.end(), [this](const auto& device) {
+         return device.id() == m_input.deviceId();
+       }))
+    {
+      armInput(false);
+      statusBar()->showMessage(tr("Audio input disconnected."), 8000);
+    }
+  });
   connect(&m_input, &AudioInput::recordLimit, this, [this] {
     finishCapture();
     statusBar()->showMessage(tr("Recording limit reached. The captured take is ready."), 8000);
   });
-  connect(&m_loader, &SoundLoader::captureLoaded, this, [this](std::shared_ptr<Sound> sound) {
-    acceptCapture(std::move(sound), false);
-  });
-  connect(&m_loader, &SoundLoader::fileLoaded, this, [this](std::shared_ptr<Sound> s) {
+  connect(&m_loader, &SoundLoader::fileLoaded, this, [this](std::shared_ptr<Sound> s, bool select) {
     auto lib = std::make_shared<Library>(*m_lib);
     lib->file = std::move(s);
     setLibrary(lib);
-    if(m_select_loaded_file && !m_remote.active())
+    if(select && !m_remote.active())
       set(Source, FileSource, From::Project);
   });
   connect(&m_loader, &SoundLoader::folderLoaded, this,
-      [this](QString dir, std::vector<std::shared_ptr<Sound>> sounds) {
+      [this](QString dir, std::vector<std::shared_ptr<Sound>> sounds, bool select) {
         auto lib = std::make_shared<Library>(*m_lib);
         lib->folderPath = dir.toStdString();
         lib->folder = std::move(sounds);
         lib->generation++;
         setLibrary(lib);
-        const bool quiet = (dir == m_quiet_folder);
-        if(quiet)
-          m_quiet_folder.clear();
-        if(!lib->folder.empty() && !quiet)
+        if(!lib->folder.empty() && select)
         {
           if(m_remote.active())
             m_host.set(Source, 1);
@@ -313,11 +321,12 @@ void MainWindow::build()
   m_use_local->setEnabled(false);
 
   auto* central = new QWidget;
-  auto* content = new QHBoxLayout(central);
-  content->setContentsMargins(0, 0, 0, 0);
-  content->setSpacing(0);
+  m_content = new QGridLayout(central);
+  m_content->setContentsMargins(0, 0, 0, 0);
+  m_content->setSpacing(0);
+  m_content->setColumnStretch(0, 1);
   m_controls = new QWidget(central);
-  content->addWidget(m_controls, 1);
+  m_content->addWidget(m_controls, 0, 0);
   auto* root = new QVBoxLayout(m_controls);
   root->setContentsMargins(6, 6, 6, 6);
   root->setSpacing(5);
@@ -654,7 +663,6 @@ void MainWindow::build()
 
   m_drawer = new QWidget(central);
   m_drawer->setFixedWidth(drawer_w);
-  content->addWidget(m_drawer);
   m_drawer->hide();
   m_drawer->setObjectName("drawer");
   auto* drawerLayout = new QVBoxLayout(m_drawer);
@@ -736,13 +744,27 @@ void MainWindow::setDrawerOpen(int tab, bool on)
   {
     if(on)
     {
-      setFixedWidth(width() + drawer_w);
+      const auto available = screen()->availableGeometry();
+      m_drawer_expanded = frameGeometry().width() + drawer_w <= available.width();
+      m_content->removeWidget(m_drawer);
+      if(m_drawer_expanded)
+      {
+        const int right = frameGeometry().right() + drawer_w;
+        if(right > available.right())
+          move(x() - (right - available.right()), y());
+        setFixedWidth(width() + drawer_w);
+        m_content->addWidget(m_drawer, 0, 1);
+      }
+      else
+        m_content->addWidget(m_drawer, 0, 0, Qt::AlignRight);
       m_drawer->show();
+      m_drawer->raise();
     }
     else
     {
       m_drawer->hide();
-      setFixedWidth(width() - drawer_w);
+      if(m_drawer_expanded)
+        setFixedWidth(width() - drawer_w);
     }
   }
   syncDrawerButtons();
@@ -1229,8 +1251,8 @@ void MainWindow::updateCapture()
   m_record->setText(m_input.recording() ? tr("Stop recording") : tr("Record"));
   const double seconds = std::min(double(m_history->currentData().toInt()), m_input.bufferedSeconds());
   m_freeze->setEnabled(active && seconds > 0.);
-  m_input_status->setText(active ? tr("%1 s in history").arg(seconds, 0, 'f', 1)
-                                : tr("Input is off"));
+  m_input_status->setText(m_input.recording() ? tr("Recording · %1 s").arg(m_input.recordedSeconds(), 0, 'f', 1)
+                         : active ? tr("%1 s in history").arg(seconds, 0, 'f', 1) : tr("Input is off"));
   const float peak = m_input.takePeak();
   m_input_level->setValue(std::clamp(int(60. + 20. * std::log10(std::max(0.001f, peak))), 0, 60));
 }
@@ -1244,8 +1266,13 @@ void MainWindow::acceptCapture(std::shared_ptr<Sound> sound, bool select)
     return;
   }
   m_capture_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-  if(select)
-    sound->name = tr("Audio capture").toStdString();
+  if(!select)
+  {
+    const auto id = QFileInfo(QString::fromStdString(sound->path)).completeBaseName().mid(8);
+    if(const QUuid uuid(id); !uuid.isNull())
+      m_capture_id = uuid.toString(QUuid::WithoutBraces);
+  }
+  sound->name = tr("Audio capture").toStdString();
   m_capture_raw = std::move(sound);
   auto lib = std::make_shared<Library>(*m_lib);
   lib->capture = soundAtRate(m_capture_raw, m_audio->rate());
@@ -1293,16 +1320,13 @@ void MainWindow::chooseFolder()
 }
 void MainWindow::loadFile(const QString& p, bool select)
 {
-  m_select_loaded_file = select;
   statusBar()->showMessage(tr("Reading %1…").arg(p));
-  m_loader.loadFile(p, m_audio->rate());
+  m_loader.loadFile(p, m_audio->rate(), select);
 }
 void MainWindow::loadFolder(const QString& d, bool select)
 {
-  if(!select)
-    m_quiet_folder = d;
   statusBar()->showMessage(tr("Reading %1…").arg(d));
-  m_loader.loadFolder(d, m_audio->rate());
+  m_loader.loadFolder(d, m_audio->rate(), select);
 }
 
 void MainWindow::reloadSounds()
@@ -1447,6 +1471,7 @@ void MainWindow::newProject()
     set(d.id, d.def, From::Project);
   m_presets->setPresets({});
   m_map->clear();
+  m_loader.invalidate();
   m_input.stop();
   m_capture_raw.reset();
   m_capture_id.clear();
@@ -1616,6 +1641,7 @@ void MainWindow::readProject(const QString& dir)
     presets.push_back(pxs::core::tree::Preset::fromJson(QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact).toStdString()));
   m_presets->setPresets(presets);
 
+  m_loader.invalidate();
   m_input.stop();
   m_capture_raw.reset();
   m_capture_id.clear();
@@ -1624,7 +1650,13 @@ void MainWindow::readProject(const QString& dir)
   updateCapture();
   const QDir root(dir);
   if(o.contains("capture"))
-    m_loader.loadCapture(root.filePath(o["capture"].toString()), 0);
+  {
+    const auto path = root.filePath(o["capture"].toString());
+    if(auto capture = readCaptureWave(path))
+      acceptCapture(std::move(capture), false);
+    else
+      statusBar()->showMessage(tr("Cannot read the project capture %1").arg(path), 8000);
+  }
   if(o.contains("file"))
     loadFile(root.filePath(o["file"].toString()), false);
   // The Source the project saved stays, whenever the folder is read

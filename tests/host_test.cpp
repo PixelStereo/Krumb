@@ -82,13 +82,57 @@ int main()
   h.setLibrary(f);
   CHECK(run(h, 2, 200) > 0.1, "no sound from a folder");
   CHECK(h.currentFile() == 0, "folder source fell back to the single file");
-  // The level meter: what the output made, silence after it was read
-  h.set(Source, 0);
-  h.takePeak();
-  run(h, 2, 50);
-  const float peak = h.takePeak();
-  CHECK(peak > 0.f && peak < 100.f, "no peak from a sound that plays");
-  CHECK(h.takePeak() == 0.f, "the peak is not reset when read");
+  h.set(Source, FileSource);
+  h.set(Quantize, 0);
+
+  {
+    Host meters;
+    auto sources = std::make_shared<Library>();
+    sources->whiteNoise = makeNoise(false, 48000);
+    sources->pinkNoise = makeNoise(true, 48000);
+    sources->capture = sine(1);
+    meters.setLibrary(sources);
+    meters.set(OutChannels, 1);
+    meters.set(Density, 4);
+    meters.set(Duration, 0.05);
+    for(const int source : {WhiteNoiseSource, PinkNoiseSource, CaptureSource})
+    {
+      meters.set(Source, source);
+      CHECK(run(meters, 2, 100) > 0.1, "an alternate source is silent");
+      const float left = meters.takeOutputPeak(0);
+      CHECK(left > 0.f && left == meters.takeOutputPeak(1), "the duplicated mono output is not metered on both channels");
+      CHECK(meters.takeOutputPeak(0) == 0.f, "the output peak is not reset when read");
+      CHECK(meters.takePeak() > 0.f && meters.takePeak() == 0.f, "the aggregate peak is not reset when read");
+    }
+  }
+
+  {
+    Granola::LiveAudio ring{8, 2, 16};
+    for(uint64_t frame = 0; frame < 24; ++frame)
+      for(int channel = 0; channel < 2; ++channel)
+        ring.write(frame, channel, float(frame + channel * 100));
+    ring.publish(24);
+    CHECK(ring.available(ring.end(), 1) == 8, "recent history length is wrong");
+    CHECK(ring.sample(7, 0) == 0.f && ring.sample(23, 1) == 123.f,
+          "an overwritten slot was returned as old audio");
+
+    Host input;
+    auto sources = std::make_shared<Library>();
+    sources->live = std::make_shared<Granola::LiveAudio>(44100, 1, 44100);
+    for(uint64_t frame = 0; frame < 22050; ++frame)
+      sources->live->write(frame, 0, float(std::sin(double(frame) * 0.03)) * 0.2f);
+    sources->live->publish(22050);
+    input.setLibrary(sources);
+    input.set(Source, LiveSource);
+    input.set(Density, 4);
+    input.set(DurationMode, 1);
+    input.set(DurationTime, 0.08);
+    CHECK(run(input, 2, 150) > 0.1, "live input at a different sample rate is silent");
+    input.setLibrary(std::make_shared<Library>());
+    CHECK(run(input, 2, 10) < 1e-9, "live input still plays after disarming");
+    input.collect();
+    CHECK(sources->live->pins.load() == 0, "disarmed live grains left pinned audio behind");
+  }
 
   // Libraries swapped while it plays, as often as the panel can: the audio
   // thread's room for them is made by setLibrary, whatever the number

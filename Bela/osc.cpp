@@ -147,8 +147,8 @@ void declare(pxs::tree::Tree& tree, app::Host& host, unsigned outputs,
   for(unsigned channel = 0; channel < outputs; ++channel)
   {
     auto meter = std::make_unique<pxs::tree::Parameter>("peak", "Output peak", Type::Float);
-    meter->readOnly();
-    meter->bind([&host, channel] { return Value(double(host.takeOutputPeak(int(channel)))); });
+    meter->range(0., 128.).readOnly();
+    meter->bind([&host, channel] { return Value(double(host.takeOutputPeak(int(channel)))); }, {});
     tree.add("/krumb/meters/output/" + std::to_string(channel + 1), std::move(meter));
   }
 

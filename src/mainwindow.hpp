@@ -32,6 +32,7 @@ class QAction;
 class QPushButton;
 class QTabWidget;
 class QProgressBar;
+class QGridLayout;
 
 namespace app
 {
@@ -143,8 +144,6 @@ private:
   pxs::presetview::PresetView* m_presets{};
   QTimer m_timer;
   std::array<std::function<void(double)>, Count> m_refresh;
-  bool m_select_loaded_file{true};
-  QString m_quiet_folder; // a folder being read back (a project, a new rate): it does not switch Source
   std::shared_ptr<Sound> m_shown;
   std::array<QWidget*, Count> m_widget{}; // what draws each control, and its caption
   std::array<QWidget*, Count> m_caption{};
@@ -157,9 +156,11 @@ private:
   QPushButton* m_library_chip{};
   QPushButton* m_map_chip{};
   QPushButton* m_trigger{};
+  QGridLayout* m_content{};
   QWidget* m_controls{};
   QWidget* m_drawer{};
   QTabWidget* m_drawer_tabs{};
+  bool m_drawer_expanded{};
   QElapsedTimer m_tick;
   QListWidget* m_map_list{};
   QLabel* m_map_hint{};
