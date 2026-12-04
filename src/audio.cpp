@@ -256,7 +256,9 @@ bool AudioInput::start(const AudioSettings& settings)
     return false;
   }
   const int channels = std::min({settings.inputChannels, m_format.channelCount(), 8});
-  m_ring.assign(std::size_t(m_format.sampleRate()) * 20 * channels, 0.f);
+  // Extra retention gives grains time to finish while the visible history moves.
+  m_history = std::make_shared<Granola::LiveAudio>(m_format.sampleRate(), channels,
+                                                 std::size_t(m_format.sampleRate()) * 25);
   m_maxTake = std::min(std::size_t(m_format.sampleRate()) * 600 * channels,
                       std::size_t(128 * 1024 * 1024) / sizeof(float)) / channels * channels;
   m_written = 0;
@@ -298,7 +300,7 @@ void AudioInput::stop()
   m_pending.clear();
   m_recording = false;
   m_take.clear();
-  m_ring.clear();
+  m_history.reset();
   m_written = 0;
 }
 
@@ -322,12 +324,14 @@ void AudioInput::read()
     for(int c = 0; c < m_channels; ++c)
     {
       const float sample = m_format.normalizedSampleValue(frame + c * bytesPerSample);
-      m_ring[m_written++ % m_ring.size()] = sample;
+      m_history->write(m_written, c, sample);
       m_peak = std::max(m_peak, std::abs(sample));
       if(m_recording && m_take.size() < m_maxTake)
         m_take.push_back(sample);
     }
+    ++m_written;
   }
+  m_history->publish(m_written);
   m_pending.remove(0, frames * bytesPerFrame);
   if(m_recording && m_take.size() >= m_maxTake)
     emit recordLimit();
@@ -335,12 +339,10 @@ void AudioInput::read()
 
 double AudioInput::bufferedSeconds() const
 {
-  return m_channels && m_format.sampleRate() > 0
-             ? double(std::min(m_written, m_ring.size()) / m_channels) / m_format.sampleRate()
-             : 0.;
+  return m_history ? double(m_history->available(m_written, 20)) / m_history->rate : 0.;
 }
 
-std::shared_ptr<Sound> AudioInput::makeSound(std::size_t start, std::size_t frames, bool recording) const
+std::shared_ptr<Sound> AudioInput::makeSound(uint64_t startFrame, std::size_t frames, bool recording) const
 {
   if(frames < 8)
     return {};
@@ -354,8 +356,7 @@ std::shared_ptr<Sound> AudioInput::makeSound(std::size_t start, std::size_t fram
     dst.resize(frames);
     for(std::size_t i = 0; i < frames; ++i)
     {
-      const auto index = start + i * m_channels + c;
-      dst[i] = recording ? m_take[index] : m_ring[index % m_ring.size()];
+      dst[i] = recording ? m_take[i * m_channels + c] : m_history->sample(startFrame + i, c);
     }
   }
   sound->finish();
@@ -366,9 +367,8 @@ std::shared_ptr<Sound> AudioInput::recent(int seconds) const
 {
   if(!active())
     return {};
-  const auto frames = std::min(m_written / m_channels,
-                               std::size_t(std::clamp(seconds, 1, 20)) * m_format.sampleRate());
-  return makeSound(m_written - frames * m_channels, frames, false);
+  const auto frames = m_history->available(m_written, std::clamp(seconds, 1, 20));
+  return makeSound(m_written - frames, std::size_t(frames), false);
 }
 
 std::shared_ptr<Sound> AudioInput::finishRecording()

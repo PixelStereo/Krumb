@@ -71,6 +71,7 @@ public:
   std::shared_ptr<Sound> finishRecording();
   std::shared_ptr<Sound> recent(int seconds) const;
   double bufferedSeconds() const;
+  const auto& history() const { return m_history; }
   float takePeak() { return std::exchange(m_peak, 0.f); }
   QString error() const { return m_error; }
 
@@ -80,14 +81,15 @@ signals:
 
 private:
   void read();
-  std::shared_ptr<Sound> makeSound(std::size_t start, std::size_t frames, bool recording) const;
+  std::shared_ptr<Sound> makeSound(uint64_t startFrame, std::size_t frames, bool recording) const;
   std::unique_ptr<QAudioSource> m_source;
   QIODevice* m_stream{};
   QAudioFormat m_format;
   QByteArray m_pending;
-  std::vector<float> m_ring, m_take;
+  std::shared_ptr<Granola::LiveAudio> m_history;
+  std::vector<float> m_take;
   int m_channels{};
-  std::size_t m_written{};
+  uint64_t m_written{};
   std::size_t m_maxTake{};
   bool m_recording{};
   float m_peak{};

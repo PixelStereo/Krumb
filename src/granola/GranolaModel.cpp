@@ -357,7 +357,7 @@ void Granola::send_playheads(int frames, const GrainSource& cur)
   {
     const auto& g = grains[i];
     // Only the grains of the sound that is shown: Sound Order plays others
-    if(!g.m_active || g.m_source.data != cur.data)
+    if(!g.m_active || g.m_source.data != cur.data || g.m_source.live != cur.live)
       continue;
     ph.pos[ph.count] = uint16_t(std::lround(g.position() * playheads::pos_scale));
     ph.origin[ph.count] = uint16_t(std::lround(g.startPosition() * playheads::pos_scale));
@@ -512,13 +512,13 @@ void Granola::stop_replaced_sound() noexcept
   // The grains of the folder pin their file and play on.
   const GrainSource sound{
       inputs.sound.soundfile.data, (long)inputs.sound.soundfile.channels,
-      (double)inputs.sound.soundfile.frames};
-  if(sound.data == last_sound.data && sound.frames == last_sound.frames
+      (double)inputs.sound.soundfile.frames, live_input};
+  if(sound.live == last_sound.live && sound.data == last_sound.data && sound.frames == last_sound.frames
      && sound.channels == last_sound.channels)
     return;
   last_sound = sound;
   for(auto& grain : grains)
-    if(!grain.m_pin)
+    if(!grain.m_pin || grain.m_source.live)
       grain.reset();
 }
 
@@ -534,6 +534,12 @@ GrainSource Granola::current_source(bool from_folder, int& index) noexcept
       if(const auto& snd = inputs.sounds[index]; snd.status == halp::sound_status::ready)
         return {snd.data, (long)snd.channels, (double)snd.frames};
     return {};
+  }
+  if(live_input)
+  {
+    const auto end = live_input->end();
+    const auto frames = live_input->available(end, live_seconds);
+    return {nullptr, live_input->channels, double(frames), live_input, end - frames};
   }
   if(inputs.sound && inputs.sound.channels() > 0)
     return {
@@ -1092,13 +1098,17 @@ bool Granola::spawn(Grain& g, tick_plan& p) noexcept
   }
   scan_travel_at_grain = scan_travel;
   const double pos = grain_place(note, scan_at, deviate(inputs.pos_j));
+  const double sourceRatio = gp.source.live ? gp.source.live->rate / samplerate : 1.;
+  if(gp.source.live)
+    gp.pin = halp::sound_pin{halp::sound_view{.pins = &gp.source.live->pins}};
   // Time mode: Duration Time in the file this grain reads, which in a
   // folder may be another length than the one shown
-  double dur = grain_duration(gp.source.frames, p.region_len);
+  double dur = grain_duration(gp.source.frames / (timed() ? sourceRatio : 1.), p.region_len);
   // Keep time: as much more of the sound as the grain reads faster, for it
   // to last as long
   if(inputs.keep_time && ossia::safe_isfinite(gp.rate))
     dur *= std::abs(gp.rate);
+  gp.rate *= sourceRatio;
   dur = std::max(dur, min_duration(gp.rate, gp.source.frames));
   gp.start = p.region_lo + pos * p.region_len;
   gp.duration = dur;

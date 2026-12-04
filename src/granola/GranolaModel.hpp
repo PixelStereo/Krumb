@@ -971,6 +971,9 @@ public:
   // The Sound file's data, to stop the grains of a replaced one: it is freed
   GrainSource last_sound{};
 
+  const LiveAudio* live_input{};
+  int live_seconds{10};
+
   // The folder file the Sound in folder names or indexes, looked up again
   // only when the folder or the value changes
   int folder_index{-1};

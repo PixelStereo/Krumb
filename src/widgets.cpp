@@ -464,33 +464,77 @@ WaveformView::WaveformView(Host& host, QWidget* parent)
 
 void WaveformView::setSound(std::shared_ptr<Sound> sound)
 {
+  m_live.reset();
   m_sound = std::move(sound);
   rebuild();
   update();
 }
 
+void WaveformView::setLive(std::shared_ptr<Granola::LiveAudio> live, int seconds)
+{
+  if(!m_sound && m_live == live && m_live_seconds == seconds)
+    return;
+  m_sound.reset();
+  m_live = std::move(live);
+  m_live_seconds = seconds;
+  rebuild();
+  update();
+}
+
+void WaveformView::sync()
+{
+  // Refresh the overview at 15 Hz while the grain indicators update at 60 Hz.
+  if(m_live && ++m_live_refresh >= 4)
+  {
+    m_live_refresh = 0;
+    rebuild();
+  }
+  update();
+}
+
+std::size_t WaveformView::sourceFrames() const
+{
+  return m_live ? m_live_frames : m_sound ? m_sound->frames() : 0;
+}
+
+double WaveformView::sourceRate() const
+{
+  return m_live ? m_live->rate : m_sound ? m_sound->rate : 1.;
+}
+
+int WaveformView::sourceChannels() const
+{
+  return m_live ? m_live->channels : m_sound ? m_sound->channels() : 0;
+}
+
 void WaveformView::rebuild()
 {
-  m_lo.clear();
-  m_hi.clear();
-  if(!m_sound || m_sound->channels() == 0)
-    return;
+  if(m_live)
+  {
+    m_live_end = m_live->end();
+    m_live_frames = std::size_t(m_live->available(m_live_end, m_live_seconds));
+  }
   const int w = std::max(width(), 1);
-  const int shown = std::min(m_sound->channels(), 8);
-  m_lo.assign(shown, std::vector<float>(w, 0.f));
-  m_hi.assign(shown, std::vector<float>(w, 0.f));
-  const double n = double(m_sound->frames());
+  const int shown = std::min(sourceChannels(), 8);
+  m_lo.resize(shown);
+  m_hi.resize(shown);
+  const auto frames = sourceFrames();
   for(int c = 0; c < shown; c++)
   {
-    const auto& d = m_sound->data[c];
+    m_lo[c].resize(w);
+    m_hi[c].resize(w);
     for(int x = 0; x < w; x++)
     {
-      const auto a = std::size_t(n * x / w), b = std::min(std::size_t(n * (x + 1) / w) + 1, d.size());
+      const auto a = frames * x / w;
+      const auto b = std::min(frames * (x + 1) / w + 1, frames);
+      const auto step = m_live ? std::max(std::size_t(1), (b - a) / 24) : std::size_t(1);
       float lo = 0.f, hi = 0.f;
-      for(auto i = a; i < b; i++)
+      for(auto i = a; i < b; i += step)
       {
-        lo = std::min(lo, d[i]);
-        hi = std::max(hi, d[i]);
+        const float sample = m_live ? m_live->sample(m_live_end - frames + i, c)
+                                    : m_sound->data[c][i];
+        lo = std::min(lo, sample);
+        hi = std::max(hi, sample);
       }
       m_lo[c][x] = lo;
       m_hi[c][x] = hi;
@@ -516,9 +560,9 @@ double WaveformView::partOfRegion() const
 {
   if(m_host.get(DurationMode) < 0.5)
     return m_host.get(Duration) * keepFactor();
-  if(!m_sound || m_sound->frames() == 0)
+  if(sourceFrames() == 0)
     return 0.;
-  return m_host.get(DurationTime) * keepFactor() * m_sound->rate / (double(m_sound->frames()) * regionLen());
+  return m_host.get(DurationTime) * keepFactor() * sourceRate() / (double(sourceFrames()) * regionLen());
 }
 SpreadSettings WaveformView::spreadSettings() const
 {
@@ -531,8 +575,8 @@ SpreadSettings WaveformView::spreadSettings() const
   s.regionLen = regionLen();
   s.timed = m_host.get(DurationMode) > 0.5;
   s.dur = m_host.get(Duration);
-  const double frames = m_sound ? double(m_sound->frames()) : 0.;
-  s.durPart = frames > 0. ? m_host.get(DurationTime) * m_sound->rate / frames : 0.;
+  const double frames = double(sourceFrames());
+  s.durPart = frames > 0. ? m_host.get(DurationTime) * sourceRate() / frames : 0.;
   s.durDev = m_host.get(DurationDev);
   s.keepTime = m_host.get(KeepTime) > 0.5;
   s.rate = m_host.get(Rate);
@@ -558,7 +602,7 @@ void WaveformView::paintEvent(QPaintEvent*)
   p.setRenderHint(QPainter::Antialiasing);
   p.setClipPath(frame);
   p.fillRect(rect(), pal.dark);
-  if(!m_sound || m_lo.empty())
+  if(m_lo.empty())
   {
     p.setRenderHint(QPainter::Antialiasing);
     QColor edge = pal.muted;
@@ -765,7 +809,8 @@ void WaveformView::paintEvent(QPaintEvent*)
     hv.setAlpha(70);
     p.setPen(QPen(hv, 1, Qt::DotLine));
     p.drawLine(QPointF(m_hover, 0), QPointF(m_hover, h));
-    const QString t = QString::number(m_hover / w * m_sound->seconds(), 'f', 2) + " s";
+    const double position = m_hover / w - (m_live ? 1. : 0.);
+    const QString t = QString::number(position * double(sourceFrames()) / sourceRate(), 'f', 2) + " s";
     const QFontMetrics fmh(font());
     const double tw = fmh.horizontalAdvance(t) + 10;
     const double tx = std::clamp(m_hover + 6, 4., w - tw - 4.);
@@ -781,8 +826,9 @@ void WaveformView::paintEvent(QPaintEvent*)
   // What the grains are doing, in numbers
   p.setPen(pal.text);
   p.drawText(QRect(12, 5, w - 24, 16), Qt::AlignLeft | Qt::AlignVCenter,
-      QString("%1  ·  %2 s  ·  %3 ch  ·  %4 Hz").arg(QString::fromStdString(m_sound->name)).arg(m_sound->seconds(), 0, 'f', 2)
-          .arg(m_sound->channels()).arg(int(m_sound->rate)));
+      QString("%1  ·  %2 s  ·  %3 ch  ·  %4 Hz")
+          .arg(m_live ? tr("Live input") : QString::fromStdString(m_sound->name))
+          .arg(double(sourceFrames()) / sourceRate(), 0, 'f', 2).arg(sourceChannels()).arg(int(sourceRate())));
   p.setPen(pal.muted);
   p.drawText(QRect(12, 21, w - 24, 16), Qt::AlignLeft | Qt::AlignVCenter,
       tr("Position %1 \u00b1 %2 %  \u00b7  %n grain(s) playing", nullptr, heads)
@@ -792,7 +838,7 @@ void WaveformView::paintEvent(QPaintEvent*)
 
 void WaveformView::mousePressEvent(QMouseEvent* e)
 {
-  if(!m_sound)
+  if(sourceFrames() == 0)
     return;
   const double w = std::max(width(), 1), x = std::clamp(e->position().x() / w, 0., 1.);
   const double grab = 7. / w;

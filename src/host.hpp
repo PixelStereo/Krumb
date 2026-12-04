@@ -40,6 +40,7 @@ struct Library
 {
   std::shared_ptr<Sound> file;
   std::shared_ptr<Sound> whiteNoise, pinkNoise, capture;
+  std::shared_ptr<Granola::LiveAudio> live;
   std::shared_ptr<Sound> singleSound(int source) const;
   std::string folderPath;
   std::vector<std::shared_ptr<Sound>> folder;
@@ -69,6 +70,7 @@ public:
   void configure(double rate, int outputCapacity = 0); // audio stopped
   double rate() const { return m_rate; }
   void setLibrary(std::shared_ptr<Library> lib);
+  void setLiveSeconds(int seconds) { m_live_seconds.store(seconds, std::memory_order_relaxed); }
   void collect(); // frees what the audio thread let go of, once no grain pins it
 
   // ---- what the panel shows
@@ -101,6 +103,7 @@ private:
   void setOutputs(int n);
 
   std::array<std::atomic<float>, Count> m_values;
+  std::atomic<int> m_live_seconds{10};
   std::atomic<bool> m_trigger{false};
   double m_rate{48000};
   std::unique_ptr<Granola::Granola> g;

@@ -488,6 +488,10 @@ void MainWindow::build()
   for(int seconds : {5, 10, 20})
     m_history->addItem(tr("%1 s").arg(seconds), seconds);
   m_history->setCurrentIndex(1);
+  connect(m_history, &QComboBox::currentIndexChanged, this, [this] {
+    m_host.setLiveSeconds(m_history->currentData().toInt());
+    showSound();
+  });
   m_freeze = new QPushButton(tr("Freeze history"));
   connect(m_freeze, &QPushButton::clicked, this, [this] {
     acceptCapture(m_input.recent(m_history->currentData().toInt()));
@@ -995,7 +999,9 @@ void MainWindow::updateEnabled()
   on(FolderIndex, folder);
   on(SoundOrder, folder);
   on(ScanFolder, folder);
-  const bool sound = m_remote.active() || (m_lib && (folder ? !m_lib->folder.empty() : bool(m_lib->singleSound(int(v(Source))))));
+  const int source = int(v(Source));
+  const bool sound = m_remote.active() || (folder ? !m_lib->folder.empty()
+                     : source == LiveSource ? m_input.active() : bool(m_lib->singleSound(source)));
   on(SrcChannels, sound);
   on(ChannelOffset, sound);
 
@@ -1160,7 +1166,11 @@ void MainWindow::armInput(bool on)
   if(!on)
   {
     finishCapture();
-    m_input.stop();
+    if(m_input.active())
+    {
+      m_input.stop();
+      setLibrary(std::make_shared<Library>(*m_lib));
+    }
     updateCapture();
     return;
   }
@@ -1192,7 +1202,9 @@ void MainWindow::armInput(bool on)
   }
 #endif
 
-  if(!m_input.start(m_audio_settings))
+  if(m_input.start(m_audio_settings))
+    setLibrary(std::make_shared<Library>(*m_lib));
+  else
     statusBar()->showMessage(m_input.error(), 8000);
   updateCapture();
 }
@@ -1201,7 +1213,8 @@ void MainWindow::updateCapture()
 {
   const bool local = !m_remote.active();
   const bool active = m_input.active();
-  m_capture_strip->setVisible(local && (active || int(m_host.get(Source)) == CaptureSource));
+  const int source = int(m_host.get(Source));
+  m_capture_strip->setVisible(local && (active || source == CaptureSource || source == LiveSource));
   m_arm_input_action->setChecked(active);
   m_arm_input->setChecked(active);
   m_arm_input->setText(active ? tr("Disarm input") : tr("Arm input"));
@@ -1305,6 +1318,7 @@ void MainWindow::setLibrary(std::shared_ptr<Library> lib)
     lib->whiteNoise = makeNoise(false, rate);
     lib->pinkNoise = makeNoise(true, rate);
   }
+  lib->live = m_input.history();
   m_lib = lib;
   m_host.setLibrary(std::make_shared<Library>(*lib));
   if(m_remote.active())
@@ -1318,6 +1332,12 @@ void MainWindow::setLibrary(std::shared_ptr<Library> lib)
 void MainWindow::showSound()
 {
   const int source = int(m_host.get(Source));
+  if(source == LiveSource && m_lib->live)
+  {
+    m_shown.reset();
+    m_wave->setLive(m_lib->live, m_history->currentData().toInt());
+    return;
+  }
   auto shown = m_lib->singleSound(source);
   if(source == FolderSource && !m_lib->folder.empty())
   {
@@ -1326,7 +1346,7 @@ void MainWindow::showSound()
       i = std::clamp(int(m_host.get(FolderIndex)), 0, int(m_lib->folder.size()) - 1);
     shown = m_lib->folder[std::size_t(i)];
   }
-  if(shown != m_shown)
+  if(shown != m_shown || (!shown && m_wave->hasLiveInput()))
   {
     m_shown = shown;
     m_wave->setSound(shown);
@@ -1494,6 +1514,7 @@ bool MainWindow::saveProject(bool ask)
     values[d.address] = m_host.get(d.id);
   o["values"] = values;
   o["midi_mapping"] = m_map->toJson();
+  o["history_seconds"] = m_history->currentData().toInt();
 
   if(m_lib->file && !m_lib->file->path.empty())
   {
@@ -1580,6 +1601,7 @@ void MainWindow::readProject(const QString& dir)
   }
   else
     m_map->clear();
+  m_history->setCurrentIndex(std::max(0, m_history->findData(o["history_seconds"].toInt(10))));
   const auto values = o["values"].toObject();
   for(const Def& d : defs)
     set(d.id, values.contains(d.address) ? values[d.address].toDouble(d.def) : d.def, From::Project);

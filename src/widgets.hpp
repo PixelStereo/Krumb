@@ -135,7 +135,9 @@ class WaveformView : public QWidget
 public:
   explicit WaveformView(Host& host, QWidget* parent = nullptr);
   void setSound(std::shared_ptr<Sound> sound);
-  void sync() { update(); }
+  bool hasLiveInput() const { return bool(m_live); }
+  void setLive(std::shared_ptr<Granola::LiveAudio> live, int seconds);
+  void sync();
   QSize sizeHint() const override { return {900, 300}; }
 signals:
   void valueEdited(int param, double value);
@@ -154,6 +156,9 @@ protected:
 
 private:
   void rebuild();
+  std::size_t sourceFrames() const;
+  double sourceRate() const;
+  int sourceChannels() const;
   double regionLo() const;
   double regionLen() const;
   double keepFactor() const;
@@ -166,6 +171,11 @@ private:
   Host& m_host;
   double m_hover{-1}; // x of the cursor over the sound
   std::shared_ptr<Sound> m_sound;
+  std::shared_ptr<Granola::LiveAudio> m_live;
+  int m_live_seconds{10};
+  uint64_t m_live_end{};
+  std::size_t m_live_frames{};
+  int m_live_refresh{};
   std::vector<std::vector<float>> m_lo, m_hi; // per channel, per pixel column
   GrainSpread m_spread;                            // where the grains start, end and read
   SpreadSettings m_spread_key;

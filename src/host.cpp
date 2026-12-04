@@ -40,11 +40,15 @@ std::shared_ptr<Sound> Library::singleSound(int source) const
     return pinkNoise;
   if(source == CaptureSource)
     return capture;
+  if(source == LiveSource)
+    return {};
   return file;
 }
 
 bool Library::pinned() const
 {
+  if(live && live->pins.load(std::memory_order_acquire) > 0)
+    return true;
   for(auto& s : folder)
     if(s->pins.load(std::memory_order_acquire) > 0)
       return true;
@@ -197,6 +201,8 @@ void Host::applyParams() noexcept
 
   const int source = int(v(Source));
   in.source.value = static_cast<decltype(in.source.value)>(source == FolderSource);
+  g->live_input = source == LiveSource && m_lib ? m_lib->live.get() : nullptr;
+  g->live_seconds = m_live_seconds.load(std::memory_order_relaxed);
   applySound(source);
   in.sound_file.value = std::to_string(int(v(FolderIndex)));
   choice(SoundOrder, in.order);
