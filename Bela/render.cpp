@@ -148,7 +148,11 @@ void configure(BelaContext* context)
         queryPort = port(value);
       else
       {
-        const auto address = key.starts_with("/krumb/") ? key.substr(7) : key;
+        std::string_view address{key};
+        if(address.starts_with("/krumb/"))
+          address.remove_prefix(7);
+        else if(address.starts_with('/'))
+          address.remove_prefix(1);
         const auto* def = std::find_if(std::begin(app::defs), std::end(app::defs),
                                       [&](const app::Def& item) { return address == item.address; });
         if(def == std::end(app::defs))

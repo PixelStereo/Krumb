@@ -3,6 +3,7 @@
 #include "logo.hpp"
 #include "fxpanel.hpp"
 
+#include <pxs/Convert.h>
 #include <pxs/core/tree/parameter.h>
 #include <pxs/core/tree/preset.h>
 #include <pxs/RangeKnob.h>
@@ -69,7 +70,38 @@ namespace app
 namespace
 {
 QStringList split(const char* s) { return s ? QString(s).split(',') : QStringList{}; }
-QString path(const Def& d) { return QStringLiteral("/krumb/") + d.address; }
+QString path(const Def& d) { return QStringLiteral("/") + d.address; }
+
+pxs::core::tree::Preset migratePreset(pxs::core::tree::Preset preset)
+{
+  const auto address = [](const std::string& path) {
+    if(path == "/krumb")
+      return std::string("/");
+    return path.starts_with("/krumb/") ? path.substr(6) : path;
+  };
+  const auto migrate = [&](auto& entries) {
+    for(auto it = entries.begin(); it != entries.end();)
+    {
+      const auto target = address(it->first);
+      if(target == it->first)
+        ++it;
+      else
+      {
+        auto node = entries.extract(it++);
+        node.key() = target;
+        entries.insert(std::move(node));
+      }
+    }
+  };
+  preset.scope = address(preset.scope);
+  migrate(preset.values);
+  migrate(preset.times);
+  migrate(preset.delays);
+  migrate(preset.curves);
+  for(auto& action : preset.actions)
+    action.address = address(action.address);
+  return preset;
+}
 
 bool isDeviation(P id)
 {
@@ -93,6 +125,14 @@ MainWindow::MainWindow()
 
   m_audio = std::make_unique<AudioOutput>(m_host);
   m_osc = std::make_unique<pxs::OscService>(&m_tree, "Krumb", this);
+  connect(m_osc.get(), &pxs::OscService::messageReceived, this, [this](const osc::Message& message, int accepted) {
+    if(accepted == 0 && message.address.startsWith(QStringLiteral("/krumb/")))
+    {
+      auto legacy = pxs::convert::toCore(message);
+      legacy.address.erase(0, 6);
+      m_tree.apply(legacy);
+    }
+  });
   m_map = std::make_unique<MidiMap>(MidiMap::Io{
       [this](P id) { return value(id); },
       [this](P id, double v) { set(id, v, From::Mapping); },
@@ -897,12 +937,12 @@ void MainWindow::declare()
         });
     m_tree.add(path(d).toStdString(), std::move(p)).description = d.help;
   }
-  m_tree.addAction("/krumb/play/trigger", "N", [this](const pxs::core::ValueList&) {
+  m_tree.addAction("/play/trigger", "N", [this](const pxs::core::ValueList&) {
     trigger();
     return true;
   }, "Plays one grain");
   // /krumb/midi/note <note> <velocity>: velocity 0 is a note off
-  m_tree.addAction("/krumb/midi/note", "ii", [this](const pxs::core::ValueList& a) {
+  m_tree.addAction("/midi/note", "ii", [this](const pxs::core::ValueList& a) {
     if(a.size() < 2)
       return false;
     const auto pitch = a[0].number(), velocity = a[1].number();
@@ -1735,7 +1775,8 @@ void MainWindow::readProject(const QString& dir)
 
   std::vector<pxs::core::tree::Preset> presets;
   for(const auto& v : o["presets"].toArray())
-    presets.push_back(pxs::core::tree::Preset::fromJson(QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact).toStdString()));
+    presets.push_back(migratePreset(pxs::core::tree::Preset::fromJson(
+        QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact).toStdString())));
   m_presets->setPresets(presets);
 
   m_loader.invalidate();

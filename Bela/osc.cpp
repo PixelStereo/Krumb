@@ -141,7 +141,7 @@ void declare(pxs::tree::Tree& tree, app::Host& host, unsigned outputs,
           else if(const auto number = value.number(); id != app::Source && number && std::isfinite(*number))
             host.set(id, *number);
         });
-    tree.add(std::string{"/krumb/"} + def.address, std::move(parameter)).description = def.help;
+    tree.add(std::string{"/"} + def.address, std::move(parameter)).description = def.help;
   }
 
   for(unsigned channel = 0; channel < outputs; ++channel)
@@ -149,17 +149,17 @@ void declare(pxs::tree::Tree& tree, app::Host& host, unsigned outputs,
     auto meter = std::make_unique<pxs::tree::Parameter>("peak", "Output peak", Type::Float);
     meter->range(0., 128.).readOnly();
     meter->bind([&host, channel] { return Value(double(host.takeOutputPeak(int(channel)))); }, {});
-    tree.add("/krumb/meters/output/" + std::to_string(channel + 1), std::move(meter));
+    tree.add("/meters/output/" + std::to_string(channel + 1), std::move(meter));
   }
 
-  tree.addAction("/krumb/play/trigger", "N", [&host](const pxs::ValueList& args) {
+  tree.addAction("/play/trigger", "N", [&host](const pxs::ValueList& args) {
     if(!args.empty() && (args.size() != 1 || !args.front().isNil()))
       return false;
     host.trigger();
     return true;
   }, "Plays one grain");
 
-  tree.addAction("/krumb/midi/note", "ii", [&host](const pxs::ValueList& args) {
+  tree.addAction("/midi/note", "ii", [&host](const pxs::ValueList& args) {
     if(args.size() != 2)
       return false;
     const auto note = args[0].number();
@@ -253,8 +253,12 @@ struct Osc::Service
       if(pxs::osc::decode(packet.data(), bytes, messages))
       {
         const std::lock_guard lock{treeLock};
-        for(const auto& message : messages)
+        for(auto& message : messages)
+        {
+          if(message.address.starts_with("/krumb/"))
+            message.address.erase(0, 6);
           tree.apply(message);
+        }
       }
     }
   }

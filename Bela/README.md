@@ -47,8 +47,7 @@ repérez le port MIDI avec `amidi -l`, renseignez `midi` dans `krumb.conf` et
 décommentez `play/continuous = 0` et `play/on_midi = triggerpitch`.
 Branchez le clavier avant de lancer le projet.
 
-Les paramètres reprennent les adresses de Krumb, avec ou sans le préfixe
-`/krumb/`. Les choix acceptent leur clé textuelle ou leur indice à partir de
+Les paramètres reprennent les adresses de Krumb, avec ou sans la barre oblique initiale. Les anciens fichiers avec le préfixe `/krumb/` restent lisibles. Les choix acceptent leur clé textuelle ou leur indice à partir de
 zéro. Les booléens prennent `0` ou `1`. Les valeurs et leurs plages sont
 définies dans [params.hpp](../src/params.hpp). Redémarrez le projet après une
 modification du fichier. `output/outputs` peut aller de 1 au nombre de sorties
@@ -77,20 +76,20 @@ Les deux ports se règlent dans `krumb.conf` avec `osc_port` et
 
 | Adresse OSC | Arguments |
 | --- | --- |
-| `/krumb/play/density` | `f 4.0` |
-| `/krumb/grain/duration_mode` | `s time` |
-| `/krumb/sound/source` | `s folder` si les deux sources sont chargées |
-| `/krumb/play/trigger` | aucun argument, ou `N` |
-| `/krumb/midi/note` | `i i`, note et vélocité (0 relâche la note) |
+| `/play/density` | `f 4.0` |
+| `/grain/duration_mode` | `s time` |
+| `/sound/source` | `s folder` si les deux sources sont chargées |
+| `/play/trigger` | aucun argument, ou `N` |
+| `/midi/note` | `i i`, note et vélocité (0 relâche la note) |
 
-Les messages et bundles UDP s’appliquent à leur réception. OSCQuery publie
+Les anciennes adresses OSC préfixées par `/krumb/` restent acceptées en entrée. OSCQuery publie
 l’arborescence, les valeurs courantes, les types, les plages et les choix.
 Les lectures se font en HTTP, sans abonnement WebSocket. Testez depuis
 l’ordinateur qui contrôle Bela.
 
 ```sh
 curl 'http://bela.local:9001/?HOST_INFO'
-curl 'http://bela.local:9001/krumb/play/density?VALUE'
+curl 'http://bela.local:9001/play/density?VALUE'
 ```
 
 Bela écoute en IPv4 sur ses interfaces réseau. Utilisez un réseau de confiance.

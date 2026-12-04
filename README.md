@@ -20,7 +20,7 @@
 2. **Find a sweet spot.** Click the waveform to set the playback position, then drag the markers to select a region. Change the grain duration, density and pitch to shape the sound.
 3. **Play it.** Use **Continuous** for a steady stream of grains, tap **Trigger**, or play notes with your computer keyboard or a MIDI controller.
 
-Use **MIDI Learn** to map your hardware, or control KRUMB over **OSC/OSCQuery**. Save presets to morph between sounds and save a `.krumb` project to keep your sounds and settings together. You can also run the engine on [Bela](Bela/README.md) and control it from the desktop app.
+Use **MIDI Learn** to map your hardware, or control KRUMB over **OSC/OSCQuery**. The device exposes controls directly at addresses such as `/play/density`. Save presets to morph between sounds and save a `.krumb` project to keep your sounds and settings together. You can also run the engine on [Bela](Bela/README.md) and control it from the desktop app.
 
 ### Noise and live audio
 
