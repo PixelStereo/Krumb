@@ -24,10 +24,10 @@ Use **MIDI Learn** to map your hardware, or control KRUMB over **OSC/OSCQuery**.
 
 ### Noise and live audio
 
-In the development build, **Source** also offers **White noise**, **Pink noise**, **Capture** and **Live input**. Choose your interface in **Audio → Audio and MIDI settings…**, then **Arm input**.
+In the development build, **Source** also offers **White noise**, **Pink noise** and **Live input**. Choose your interface in **Audio → Audio and MIDI settings…**, then **Arm input**.
 
 - In **Live input**, play the rolling waveform. The right edge is the newest audio.
-- Choose **5**, **10** or **20 seconds**, then click **Freeze history** to play the most recent audio as a fixed sample. Use **Record** and **Stop recording** to capture a take from the moment you press Record.
+- Choose **5**, **10** or **20 seconds**, then turn on **Freeze history** to hold the most recent audio. Click it again to return to the rolling input. **Stop recording** also freezes the take you started with **Record**.
 - Click **Save WAV…** in the capture bar or use **File → Export capture as WAV…** to save the original input audio. Saving a project also stores its capture.
 
 The footer shows a peak meter for each output. Turn computer-keyboard notes on or off from **View**.

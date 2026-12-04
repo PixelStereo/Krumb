@@ -128,6 +128,7 @@ private:
   QLabel* m_input_status{};
   QProgressBar* m_input_level{};
   bool m_requesting_input{};
+  bool m_history_frozen{};
   QString m_midi_name;
   QMutex m_midi_lock;
   std::unique_ptr<MidiMap> m_map;

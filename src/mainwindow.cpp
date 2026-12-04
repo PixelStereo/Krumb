@@ -442,8 +442,21 @@ void MainWindow::build()
   srow->addWidget(separator());
 
   {
-    auto* c = addChoice(defs[Source]);
+    auto labels = split(defs[Source].labels);
+    labels.removeAt(CaptureSource);
+    auto* c = new ChoiceField(labels);
+    c->setFixedHeight(field_h);
     c->setMinimumWidth(100);
+    c->setToolTip(tr("Choose a sound source. Use Freeze history to hold the live input."));
+    connect(c, &ChoiceField::activated, this, [this](int index) {
+      const int source = index == CaptureSource
+          ? (!m_remote.active() && m_history_frozen ? CaptureSource : LiveSource) : index;
+      set(Source, source, From::Panel);
+    });
+    m_refresh[Source] = [c](double source) {
+      c->setIndex(std::min(int(source), int(CaptureSource)));
+    };
+    m_widget[Source] = c;
     srow->addWidget(captioned(c, defs[Source].label, Source));
   }
   m_files = new QComboBox;
@@ -504,8 +517,14 @@ void MainWindow::build()
     showSound();
   });
   m_freeze = new QPushButton(tr("Freeze history"));
-  connect(m_freeze, &QPushButton::clicked, this, [this] {
-    acceptCapture(m_input.recent(m_history->currentData().toInt()));
+  m_freeze->setCheckable(true);
+  m_freeze->setToolTip(tr("Hold the recent audio. Click again to return to the live input."));
+  connect(m_freeze, &QPushButton::clicked, this, [this](bool freeze) {
+    if(freeze)
+      acceptCapture(m_input.recent(m_history->currentData().toInt()));
+    else
+      set(Source, LiveSource, From::Project);
+    updateCapture();
   });
   m_record = new QPushButton(tr("Record"));
   connect(m_record, &QPushButton::clicked, this, [this] {
@@ -898,7 +917,11 @@ void MainWindow::set(P id, double value, From from)
       return;
   }
   else
+  {
     m_host.set(id, value);
+    if(id == Source && (value == double(CaptureSource) || value == double(LiveSource)))
+      m_history_frozen = value == double(CaptureSource);
+  }
   if(!m_remote.active()
      && (from != From::Panel || id == Position || id == SampleStart || id == SampleEnd || id == Duration
          || id == WinX || id == WinY))
@@ -1296,9 +1319,16 @@ void MainWindow::updateCapture()
   m_record->setEnabled(active);
   m_record->setText(m_input.recording() ? tr("Stop recording") : tr("Record"));
   const double seconds = std::min(double(m_history->currentData().toInt()), m_input.bufferedSeconds());
-  m_freeze->setEnabled(active && seconds > 0.);
-  m_input_status->setText(m_input.recording() ? tr("Recording · %1 s").arg(m_input.recordedSeconds(), 0, 'f', 1)
-                         : active ? tr("%1 s in history").arg(seconds, 0, 'f', 1) : tr("Input is off"));
+  const bool frozen = source == CaptureSource;
+  m_freeze->setChecked(frozen);
+  m_freeze->setEnabled(frozen || (active && seconds > 0.));
+  if(m_input.recording())
+    m_input_status->setText(tr("Recording · %1 s").arg(m_input.recordedSeconds(), 0, 'f', 1));
+  else if(frozen)
+    m_input_status->setText(m_capture_raw ? tr("Frozen · %1 s").arg(m_capture_raw->seconds(), 0, 'f', 1)
+                                        : tr("Frozen audio unavailable"));
+  else
+    m_input_status->setText(active ? tr("%1 s in history").arg(seconds, 0, 'f', 1) : tr("Input is off"));
   const float peak = m_input.takePeak();
   m_input_level->setValue(std::clamp(int(60. + 20. * std::log10(std::max(0.001f, peak))), 0, 60));
 }
@@ -1513,6 +1543,7 @@ void MainWindow::setProjectPath(const QString& dir)
 
 void MainWindow::newProject()
 {
+  m_history_frozen = false;
   for(const Def& d : defs)
     set(d.id, d.def, From::Project);
   m_presets->setPresets({});
@@ -1591,6 +1622,7 @@ bool MainWindow::saveProject(bool ask)
   o["values"] = values;
   o["midi_mapping"] = m_map->toJson();
   o["history_seconds"] = m_history->currentData().toInt();
+  o["history_frozen"] = m_history_frozen;
 
   if(m_lib->file && !m_lib->file->path.empty())
   {
@@ -1679,6 +1711,7 @@ void MainWindow::readProject(const QString& dir)
     m_map->clear();
   m_history->setCurrentIndex(std::max(0, m_history->findData(o["history_seconds"].toInt(10))));
   const auto values = o["values"].toObject();
+  m_history_frozen = o["history_frozen"].toBool(false);
   for(const Def& d : defs)
     set(d.id, values.contains(d.address) ? values[d.address].toDouble(d.def) : d.def, From::Project);
 
