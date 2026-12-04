@@ -19,7 +19,7 @@ cp -- "$root/Bela/"{render.cpp,osc.cpp,osc.hpp,krumb.conf} "$1/"
 cp -- "$root/LICENSE" "$1/"
 mkdir -- "$1/src"
 cp -- "$root/src/"{host.cpp,host.hpp,params.hpp} "$1/src/"
-cp -R -- "$root/src/"{compat,granola} "$1/src/"
+cp -R -- "$root/src/"{compat,granola,fx} "$1/src/"
 
 mkdir -p -- "$1/pxs-core/"{src,include/pxs/core,third_party/nlohmann}
 cp -- "$core/LICENSE" "$1/pxs-core/"

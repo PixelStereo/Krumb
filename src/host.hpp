@@ -2,6 +2,7 @@
 // Granola's processor (as it is in score) with what a host gives it: its
 // controls as atomics, the sounds, MIDI, a clock and the output buffers.
 #include "params.hpp"
+#include "fx/effects.hpp"
 
 #include <GranolaModel.hpp>
 
@@ -73,7 +74,8 @@ public:
   double rate() const { return m_rate; }
   void setLibrary(std::shared_ptr<Library> lib);
   void setLiveSeconds(int seconds) { m_live_seconds.store(seconds, std::memory_order_relaxed); }
-  void collect(); // frees what the audio thread let go of, once no grain pins it
+  void collect();
+  fx::Chain& effects() { return m_effects; } // frees what the audio thread let go of, once no grain pins it
 
   // ---- what the panel shows
   int headCount() const noexcept { return m_head_count.load(std::memory_order_relaxed); }
@@ -117,6 +119,7 @@ private:
   std::atomic<bool> m_trigger{false};
   double m_rate{48000};
   std::unique_ptr<Granola::Granola> g;
+  fx::Chain m_effects;
   int64_t m_frames_run{0};
 
   std::vector<std::vector<double>> m_out;

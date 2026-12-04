@@ -169,6 +169,33 @@ int main()
       }
   }
 
+  {
+    fx::Chain effects;
+    for(const auto& model : fx::models)
+    {
+      auto effect = fx::Effect::create(model.key, 48000);
+      CHECK(effect && !effect->controls().empty(), "a NyxMap effect is unavailable");
+      effects.replace({effect});
+      effects.prepare(44100);
+      float audio[] = {0.25f, -0.5f, 0.125f, -0.25f, 0.5f, 0.375f};
+      effects.process(audio, 2, 3);
+      CHECK(std::isfinite(audio[0]) && std::isfinite(audio[1]), "a NyxMap effect produced non-finite audio");
+      CHECK(audio[2] == 0.125f && audio[5] == 0.375f, "a stereo effect changed another output");
+    }
+    auto width = fx::Effect::create("width", 48000);
+    width->setValue(0, 0.f);
+    effects.replace({width});
+    float stereo[128]{};
+    for(int i = 0; i < 100; ++i)
+    {
+      std::fill_n(stereo, 128, 0.f);
+      stereo[0] = 0.5f;
+      stereo[1] = -0.5f;
+      effects.process(stereo, 64, 2);
+    }
+    CHECK(std::abs(stereo[0] - stereo[1]) < 0.01f, "Stereo width did not change the audio");
+  }
+
   // Libraries swapped while it plays, as often as the panel can: the audio
   // thread's room for them is made by setLibrary, whatever the number
   for(int i = 0; i < 300; i++)

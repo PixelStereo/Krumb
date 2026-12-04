@@ -28,7 +28,7 @@ int main(int argc, char** argv)
   parser.addOption(shot);
   QCommandLineOption size("size", "Set the fixed window size, as 1216x720", "WxH");
   parser.addOption(size);
-  QCommandLineOption dock("dock", "Open a dock (presets or midi) after a third of a second, and tell the width of the controls before and after", "which");
+  QCommandLineOption dock("dock", "Open a dock (presets, midi or fx) after a third of a second, and tell the width of the controls before and after", "which");
   parser.addOption(dock);
   parser.process(a);
 

@@ -22,9 +22,14 @@ if(WIN32)
   set(KRUMB_ICON "${CMAKE_BINARY_DIR}/krumb.rc")
 endif()
 
+add_library(krumb_faust_fx STATIC src/fx/effects.cpp)
+target_include_directories(krumb_faust_fx PRIVATE src/fx)
+set_target_properties(krumb_faust_fx PROPERTIES AUTOMOC OFF)
+
 add_executable(Krumb WIN32 MACOSX_BUNDLE ${KRUMB_ICON}
   src/main.cpp src/mainwindow.cpp src/mainwindow.hpp
   src/belaremote.cpp src/belaremote.hpp
+  src/fxpanel.cpp src/fxpanel.hpp
   src/host.cpp src/host.hpp src/params.hpp
   src/audio.cpp src/audio.hpp
   src/widgets.cpp src/widgets.hpp
@@ -37,7 +42,7 @@ set_target_properties(Krumb PROPERTIES OUTPUT_NAME "${KRUMB_APP_NAME}"
   MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/Info.plist.in")
 target_compile_definitions(Krumb PRIVATE KRUMB_VERSION="${KRUMB_VERSION}" KRUMB_NAME="${KRUMB_APP_NAME}")
 target_link_libraries(Krumb PRIVATE
-  Qt6::Widgets Qt6::Multimedia
+  Qt6::Widgets Qt6::Multimedia krumb_faust_fx
   pxs::oscquery pxs::oscclient pxs::presetview pxs::midi pxs::filterview)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
@@ -58,13 +63,14 @@ endif()
 add_executable(loader_test tests/loader_test.cpp src/audio.cpp src/host.cpp
   src/granola/GranolaModel.cpp src/granola/grain.cpp)
 target_include_directories(loader_test PRIVATE src/compat src/granola)
-target_link_libraries(loader_test PRIVATE Qt6::Core Qt6::Multimedia)
+target_link_libraries(loader_test PRIVATE Qt6::Core Qt6::Multimedia krumb_faust_fx)
 
 # The processor and its host, without Qt: ctest
 enable_testing()
 add_test(NAME capture_wav COMMAND loader_test --capture-roundtrip)
 add_executable(host_test tests/host_test.cpp src/host.cpp src/granola/GranolaModel.cpp src/granola/grain.cpp)
 target_include_directories(host_test PRIVATE src/compat src/granola)
+target_link_libraries(host_test PRIVATE krumb_faust_fx)
 add_test(NAME host COMMAND host_test)
 
 # The application icons, painted from the logo: ninja make_icons && ./make_icons packaging/

@@ -164,6 +164,7 @@ void Host::configure(double rate, int outputCapacity)
   reserveOutputs(std::clamp(outputCapacity, 0, 1024));
   g->outputs.audio.samples = m_out_ptrs.data();
   m_rate = rate;
+  m_effects.prepare(int(rate));
   applyParams();
   g->inputs.num_voices.update(*g);
   g->prepare({.rate = rate, .frames = block});
@@ -365,36 +366,38 @@ void Host::render(float* out, int frames, int channels) noexcept
 
     const int made = std::min<int>(g->outputs.audio.channels, int(m_out.size()));
     float* o = out + std::size_t(done) * channels;
-    float peak = 0.f;
     for(int c = 0; c < std::min(made, channels); c++)
+      for(int s = 0; s < n; s++)
+        o[s * channels + c] = float(m_out[c][s]);
+    // The mono engine source feeds both sides of the physical stereo pair.
+    if(made == 1 && channels > 1)
+      for(int s = 0; s < n; s++)
+        o[s * channels + 1] = o[s * channels];
+
+    m_effects.process(o, n, channels);
+
+    const auto publish = [](std::atomic<float>& meter, float peak) {
+      float previous = meter.load(std::memory_order_relaxed);
+      while(peak > previous && !meter.compare_exchange_weak(previous, peak, std::memory_order_relaxed))
+      {
+      }
+    };
+    float peak = 0.f;
+    for(int c = 0; c < channels; c++)
     {
       float channelPeak = 0.f;
       for(int s = 0; s < n; s++)
       {
-        channelPeak = std::max(channelPeak, float(std::abs(m_out[c][s])));
-        o[s * channels + c] = float(std::clamp(m_out[c][s], -1., 1.));
+        float& sample = o[s * channels + c];
+        sample = std::isfinite(sample) ? sample : 0.f;
+        channelPeak = std::max(channelPeak, std::abs(sample));
+        sample = std::clamp(sample, -1.f, 1.f);
       }
-      const auto publish = [channelPeak](std::atomic<float>& meter) {
-        float previous = meter.load(std::memory_order_relaxed);
-        while(channelPeak > previous
-              && !meter.compare_exchange_weak(previous, channelPeak, std::memory_order_relaxed))
-        {
-        }
-      };
       if(c < meteredOutputs)
-        publish(m_output_peaks[c]);
-      if(made == 1 && channels > 1)
-        publish(m_output_peaks[1]);
+        publish(m_output_peaks[c], channelPeak);
       peak = std::max(peak, channelPeak);
     }
-    float previous = m_peak.load(std::memory_order_relaxed);
-    while(peak > previous && !m_peak.compare_exchange_weak(previous, peak, std::memory_order_relaxed))
-    {
-    }
-    // One output only: both sides
-    if(made == 1 && channels > 1)
-      for(int s = 0; s < n; s++)
-        o[s * channels + 1] = o[s * channels];
+    publish(m_peak, peak);
 
     m_frames_run += n;
     done += n;

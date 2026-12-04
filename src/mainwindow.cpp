@@ -1,6 +1,7 @@
 #include "mainwindow.hpp"
 
 #include "logo.hpp"
+#include "fxpanel.hpp"
 
 #include <pxs/core/tree/parameter.h>
 #include <pxs/core/tree/preset.h>
@@ -708,7 +709,12 @@ void MainWindow::build()
   level->setSpacing(2);
   level->addWidget(m_voices);
   level->addWidget(m_meter);
+  m_fx_chip = new QPushButton(tr("FX"));
+  m_fx_chip->setCheckable(true);
+  m_fx_chip->setFixedHeight(field_h);
+  m_fx_chip->setToolTip(tr("Show the stereo output effects"));
   bar->addWidget(trig);
+  bar->addWidget(m_fx_chip);
   bar->addWidget(m_keys, 1);
   bar->addWidget(separator());
   auto* outputMeters = new QWidget;
@@ -727,6 +733,8 @@ void MainWindow::build()
   drawerLayout->addWidget(m_drawer_tabs);
   m_drawer_tabs->addTab(m_presets, tr("Presets"));
   m_drawer_tabs->addTab(buildMidiPanel(), tr("MIDI mapping"));
+  m_fx_panel = new FxPanel(m_host);
+  m_drawer_tabs->addTab(m_fx_panel, tr("FX"));
   auto* close = new QToolButton;
   close->setText(QStringLiteral("×"));
   close->setAccessibleName(tr("Close drawer"));
@@ -735,6 +743,7 @@ void MainWindow::build()
   connect(m_drawer_tabs, &QTabWidget::currentChanged, this, &MainWindow::syncDrawerButtons);
   connect(m_library_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(0, on); });
   connect(m_map_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(1, on); });
+  connect(m_fx_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(2, on); });
   auto* view = menuBar()->addMenu(tr("View"));
   m_library_action = view->addAction(tr("Library of presets"), QKeySequence(Qt::CTRL | Qt::Key_P), this, [this] {
     setDrawerOpen(0, !m_library_chip->isChecked());
@@ -831,6 +840,7 @@ void MainWindow::syncDrawerButtons()
   const int tab = m_drawer->isHidden() ? -1 : m_drawer_tabs->currentIndex();
   m_library_chip->setChecked(tab == 0);
   m_map_chip->setChecked(tab == 1);
+  m_fx_chip->setChecked(tab == 2);
 }
 
 void MainWindow::declare()
@@ -983,7 +993,7 @@ void MainWindow::setBelaMode(bool active)
     for(int key = 0; key < 128; ++key)
       m_host.midi(0x80, uint8_t(key), 0);
     m_audio->stop();
-    if(m_drawer_tabs->currentIndex() == 0)
+    if(m_drawer_tabs->currentIndex() != 1)
       setDrawerOpen(0, false);
   }
   else
@@ -1006,6 +1016,8 @@ void MainWindow::setBelaMode(bool active)
   m_library_action->setEnabled(!active);
   m_library_chip->setEnabled(!active);
   m_drawer_tabs->setTabEnabled(0, !active);
+  m_drawer_tabs->setTabEnabled(2, !active);
+  m_fx_chip->setEnabled(!active);
   m_preset_button->setEnabled(!active);
   m_wave->setVisible(!active);
   m_meter->setVisible(!active || !m_remote.outputPeaks().empty());
@@ -1550,6 +1562,7 @@ void MainWindow::newProject()
   for(const Def& d : defs)
     set(d.id, d.def, From::Project);
   m_presets->setPresets({});
+  m_fx_panel->restore({});
   m_map->clear();
   m_loader.invalidate();
   m_input.stop();
@@ -1626,6 +1639,7 @@ bool MainWindow::saveProject(bool ask)
   o["midi_mapping"] = m_map->toJson();
   o["history_seconds"] = m_history->currentData().toInt();
   o["history_frozen"] = m_history_frozen;
+  o["audio_fx"] = m_fx_panel->state();
 
   if(m_lib->file && !m_lib->file->path.empty())
   {
@@ -1713,6 +1727,7 @@ void MainWindow::readProject(const QString& dir)
   else
     m_map->clear();
   m_history->setCurrentIndex(std::max(0, m_history->findData(o["history_seconds"].toInt(10))));
+  m_fx_panel->restore(o["audio_fx"].toObject());
   const auto values = o["values"].toObject();
   m_history_frozen = o["history_frozen"].toBool(false);
   for(const Def& d : defs)
@@ -2005,6 +2020,6 @@ QPixmap MainWindow::capture()
 
 void MainWindow::openDock(const QString& which)
 {
-  setDrawerOpen(which == "midi" ? 1 : 0, true);
+  setDrawerOpen(which == "fx" ? 2 : which == "midi" ? 1 : 0, true);
 }
 }

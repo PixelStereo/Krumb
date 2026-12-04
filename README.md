@@ -32,6 +32,11 @@ In the development build, **Source** also offers **White noise**, **Pink noise**
 
 The footer shows all 128 MIDI notes and a peak meter for each output. Turn computer-keyboard notes on or off from **View**.
 
+### Output effects
+
+Open **FX** to build a stereo chain on outputs **1–2**. The 13 built-in Faust effects come from NyxMap and include filters, EQ, delay, Freeverb, distortion, compressor, noise gate, chorus, flanger, tremolo and stereo width. Reorder effects, bypass them individually and adjust their wet mix. The chain is saved in the project.
+
+
 ## Where the code comes from
 
 KRUMB adapts the **Granola** engine from the ossia score ecosystem, developed by Pia Baltazar (`bltzr`) and Jean-Michaël Celerier (`jcelerier`). [Granola source](https://github.com/PixelStereo/granola)

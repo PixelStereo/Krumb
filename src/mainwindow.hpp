@@ -36,6 +36,8 @@ class QGridLayout;
 
 namespace app
 {
+class FxPanel;
+
 class MainWindow : public QMainWindow
 {
   Q_OBJECT
@@ -157,6 +159,8 @@ private:
   QPushButton* m_learn{};
   QPushButton* m_library_chip{};
   QPushButton* m_map_chip{};
+  QPushButton* m_fx_chip{};
+  FxPanel* m_fx_panel{};
   QPushButton* m_trigger{};
   QGridLayout* m_content{};
   QWidget* m_controls{};
