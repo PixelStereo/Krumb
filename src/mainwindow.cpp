@@ -811,26 +811,18 @@ void MainWindow::build()
       for(const P id : {WinX, WinY})
       {
         const auto& d = defs[id];
-        auto* field = new QDoubleSpinBox;
-        field->setObjectName(QStringLiteral("windowValue"));
+        auto* field = new SliderField;
         field->setAccessibleName(tr(d.label));
         field->setDecimals(d.decimals);
         field->setRange(d.min, d.max);
         field->setSingleStep(0.01);
         field->setValue(d.def);
-        field->setKeyboardTracking(false);
-        field->setButtonSymbols(QAbstractSpinBox::NoButtons);
-        field->setAlignment(Qt::AlignCenter);
-        field->setFixedHeight(field_h);
-        field->setMinimumWidth(60);
+        field->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         field->setToolTip(tr(d.help));
-        connect(field, &QDoubleSpinBox::valueChanged, this, [this, id](double v) { set(id, v, From::Panel); });
-        m_refresh[id] = [field](double v) {
-          const QSignalBlocker blocker(field);
-          field->setValue(v);
-        };
+        connect(field, &SliderField::valueEdited, this, [this, id](double v) { set(id, v, From::Panel); });
+        m_refresh[id] = [field](double v) { field->setValue(v); };
         m_widget[id] = field;
-        windowValues->addWidget(captioned(field, tr(d.label), id), 1);
+        windowValues->addWidget(captioned(field, tr(d.label), id, Qt::Alignment{}), 1);
       }
       col->addLayout(windowValues);
     }
