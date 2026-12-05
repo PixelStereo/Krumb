@@ -18,7 +18,6 @@
 #include <QJsonValue>
 #include <map>
 #include <QMenu>
-#include <QScrollArea>
 #include <QMutex>
 #include <QPushButton>
 #include <QToolButton>
@@ -66,6 +65,7 @@ private:
   enum class From { Panel, Osc, Project, Mapping };
   void build();
   std::vector<std::pair<QString, QString>> scopes() const override;
+  QString presetValueLabel(const std::string& path, const std::string& value) const override;
   void declare();
   void syncParameterTree();
   void queueParameterSync();
@@ -78,7 +78,7 @@ private:
   double value(P id) const;
   void trigger();
   void startAudio();
-  void audioSettings();
+  void applicationSettings();
   void armInput(bool on);
   void updateCapture();
   void acceptCapture(std::shared_ptr<Sound> sound, bool select = true);
@@ -122,7 +122,7 @@ private:
   QAction* m_use_local{};
   QAction* m_file_menu{};
   QAction* m_relink_media{};
-  QAction* m_audio_settings_action{};
+  QAction* m_computer_keyboard_action{};
   QAction* m_library_action{};
   Host m_host;
   std::unique_ptr<AudioOutput> m_audio;
@@ -161,6 +161,7 @@ private:
   QLabel* m_osc_status{};
   pxs::presetview::PresetView* m_presets{};
   int m_preset_height{300};
+  int m_compact_height{};
   bool m_parameter_sync_pending{};
   std::map<std::string, QJsonValue> m_dynamic_parameters;
   pxs::core::tree::PresetPlayback m_preset_playback;
@@ -189,7 +190,6 @@ private:
   QListWidget* m_map_list{};
   QLabel* m_map_hint{};
   QPushButton* m_map_remove{};
-  QScrollArea* m_map_scroll{};
   pxs::filterview::FilterEditor* m_filters{};
   quint64 m_map_selected{0};
   std::array<bool, 128> m_computer_notes{};

@@ -1,7 +1,6 @@
 #include "mainwindow.hpp"
 
 #include "logo.hpp"
-#include "style.hpp"
 
 #include <pxs/Theme.h>
 
@@ -57,7 +56,7 @@ int main(int argc, char** argv)
   a.setOrganizationName("Pixel Stereo");
 
   a.setWindowIcon(app::appIcon());
-  pxs::apply(a, app::palette(), app::styleSheet());
+  pxs::apply(a, pxs::graphite());
 
   QCommandLineParser parser;
   parser.addPositionalArgument("sound", "A sound file to open");
@@ -79,8 +78,7 @@ int main(int argc, char** argv)
     if(wh.size() == 2)
       at = {wh[0].toInt(), wh[1].toInt()};
   }
-  w.setFixedWidth(at.expandedTo(w.minimumSizeHint()).width());
-  w.resize(at.expandedTo(w.minimumSizeHint()));
+  w.setFixedSize(at.expandedTo(w.minimumSizeHint()));
   w.show();
   a.setWindow(w);
   if(!parser.positionalArguments().isEmpty())

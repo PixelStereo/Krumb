@@ -1,7 +1,6 @@
 #include "widgets.hpp"
 
 #include "Window.hpp"
-#include "logo.hpp"
 
 #include <Fields.h>
 #include <pxs/Theme.h>
@@ -451,7 +450,7 @@ void KeyboardStrip::paintEvent(QPaintEvent*)
         continue;
       const QRectF r = keyRect(n).adjusted(0.35, 0.35, -0.35, -0.35);
       p.setPen(QPen(pal.dark, 0.7));
-      p.setBrush(m_held[n] ? pal.out : (pass == 1 ? pal.shadow : pal.text.darker(108)));
+      p.setBrush(m_held[n] ? pal.link : (pass == 1 ? pal.shadow : pal.text.darker(108)));
       p.drawRoundedRect(r, 1.5, 1.5);
     }
 
@@ -689,16 +688,12 @@ void WaveformView::paintEvent(QPaintEvent*)
     p.setPen(QPen(edge, 1.5, Qt::DashLine));
     p.setBrush(Qt::NoBrush);
     p.drawRoundedRect(QRectF(rect()).adjusted(14, 14, -14, -14), 12, 12);
-    // The mark, the invitation and what it takes, centred as one block
-    const double lh = std::clamp(h * 0.26, 24., 64.), lw = lh * 424. / 256.;
     QFont big = font();
     big.setPointSizeF(big.pointSizeF() * 1.35);
-    const double block = lh + 12 + QFontMetricsF(big).height() + 6 + 2 * QFontMetricsF(font()).height();
-    const double top = std::max(18., (h - block) / 2.);
-    app::paintLogo(p, QRectF(w / 2. - lw / 2, top, lw, lh));
+    const double block = QFontMetricsF(big).height() + 6 + 2 * QFontMetricsF(font()).height();
+    const double ty = std::max(18., (h - block) / 2.);
     p.setFont(big);
     p.setPen(pal.text);
-    const double ty = top + lh + 12;
     p.drawText(QRectF(0, ty, w, QFontMetricsF(big).height()), Qt::AlignHCenter | Qt::AlignTop, tr("Drop a sound or a folder here"));
     p.setFont(font());
     p.setPen(pal.muted);
@@ -747,8 +742,8 @@ void WaveformView::paintEvent(QPaintEvent*)
     m_spread_known = true;
   }
   const GrainSpread& sp = m_spread;
-  const QColor startColor = pal.in;
-  const QColor endColor = pal.out;
+  const QColor startColor = pal.secondaryAccent;
+  const QColor endColor = pal.link;
 
   // The sound the grains read, lit by how often they read it
   for(int x = 0; x < w; x++)
@@ -1019,7 +1014,7 @@ void WindowView::paintEvent(QPaintEvent*)
     path.lineTo(i, h - win(double(i) / w) * (h - 8));
   path.lineTo(w, h);
   QLinearGradient wg(0, 0, w, 0);
-  QColor c0 = pal.in, c1 = pal.out;
+  QColor c0 = pal.in, c1 = pal.secondaryAccent;
   c0.setAlpha(110);
   c1.setAlpha(110);
   wg.setColorAt(0., c0);
@@ -1027,7 +1022,7 @@ void WindowView::paintEvent(QPaintEvent*)
   p.setBrush(wg);
   QLinearGradient wl(0, 0, w, 0);
   wl.setColorAt(0., pal.in);
-  wl.setColorAt(1., pal.out);
+  wl.setColorAt(1., pal.secondaryAccent);
   p.setPen(QPen(QBrush(wl), 2));
   p.drawPath(path);
   p.setBrush(pal.text);

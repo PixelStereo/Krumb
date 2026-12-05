@@ -60,7 +60,6 @@
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QListWidget>
-#include <QScrollArea>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QToolTip>
@@ -169,66 +168,6 @@ QJsonObject snapshotState(const std::string& value)
 {
   const auto args = QJsonDocument::fromJson(QByteArray::fromStdString(value)).array();
   return args.isEmpty() ? QJsonObject{} : QJsonDocument::fromJson(args.at(0).toString().toUtf8()).object();
-}
-
-void expandLegacyPreset(pxs::core::tree::Preset& preset, const char* path, const char* prefix, bool effects)
-{
-  const auto entry = preset.values.find(path);
-  if(entry == preset.values.end())
-    return;
-  auto state = snapshotState(entry->second);
-  if(state.isEmpty())
-    return;
-  if(effects)
-    state = FxPanel::withEffectIds(state);
-  entry->second = pxs::convert::toJsonText(QJsonArray{QString::fromUtf8(QJsonDocument(state).toJson(QJsonDocument::Compact))});
-  visitFields(state, {}, [&](const QStringList& route, const QJsonValue& value) {
-    if(effects && route.last() == "kind")
-      return;
-    const auto address = fieldAddress(prefix, route);
-    if(preset.values.try_emplace(address, pxs::convert::toJsonText(QJsonArray{value})).second)
-    {
-      preset.times[address] = preset.timeAt(path);
-      preset.delays[address] = preset.delayAt(path);
-      preset.curves[address] = preset.curveAt(path);
-    }
-  });
-}
-
-pxs::core::tree::Preset migratePreset(pxs::core::tree::Preset preset, bool expandSnapshots)
-{
-  const auto address = [](const std::string& path) {
-    if(path == "/krumb")
-      return std::string("/");
-    return path.starts_with("/krumb/") ? path.substr(6) : path;
-  };
-  const auto migrate = [&](auto& entries) {
-    for(auto it = entries.begin(); it != entries.end();)
-    {
-      const auto target = address(it->first);
-      if(target == it->first)
-        ++it;
-      else
-      {
-        auto node = entries.extract(it++);
-        node.key() = target;
-        entries.insert(std::move(node));
-      }
-    }
-  };
-  preset.scope = preset.scope.empty() ? "/" : address(preset.scope);
-  migrate(preset.values);
-  migrate(preset.times);
-  migrate(preset.delays);
-  migrate(preset.curves);
-  for(auto& action : preset.actions)
-    action.address = address(action.address);
-  if(expandSnapshots)
-  {
-    expandLegacyPreset(preset, "/mapping/state", "/mapping/parameters", false);
-    expandLegacyPreset(preset, "/effects/chain", "/effects/parameters", true);
-  }
-  return preset;
 }
 
 bool isDeviation(P id)
@@ -408,7 +347,7 @@ class ControlDial final : public pxs::RangeKnob
 {
 public:
   ControlDial(const app::Def& d, bool withSpread)
-      : pxs::RangeKnob(d.label), m_skew(d.skew)
+      : pxs::RangeKnob(d.label)
   {
     setRange(d.min, d.max);
     setSkew(d.skew);
@@ -444,27 +383,7 @@ public:
 
   QSize sizeHint() const override { return layout()->sizeHint(); }
 
-protected:
-  void paintEvent(QPaintEvent* event) override
-  {
-    pxs::RangeKnob::paintEvent(event);
-    if(!hasSpread() || spread() <= 0.)
-      return;
-
-    const double n = std::pow((value() - minimum()) / (maximum() - minimum()), 1. / m_skew);
-    const double lo = std::max(0., n - spread());
-    const double hi = std::min(1., n + spread());
-    const auto* caption = findChild<QLabel*>("caption");
-    const QRectF ring((width() - dial_px) / 2. + 2, caption->geometry().bottom() + 5, dial_px - 4, dial_px - 4);
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setOpacity(isEnabled() ? 1. : 0.35);
-    p.setPen(QPen(pxs::current().fill, 2.8, Qt::SolidLine, Qt::RoundCap));
-    p.drawArc(ring, qRound((225 - 270 * lo) * 16), qRound(-270 * (hi - lo) * 16));
-  }
-
 private:
-  double m_skew;
   SliderField* m_spreadField{};
 };
 
@@ -501,7 +420,9 @@ void MainWindow::build()
   m_export_capture = file->addAction(tr("Export capture as WAV…"), this, &MainWindow::exportCapture);
   m_export_capture->setEnabled(false);
   auto* audio = menuBar()->addMenu(tr("Audio"));
-  m_audio_settings_action = audio->addAction(tr("Audio and MIDI settings…"), this, &MainWindow::audioSettings);
+  auto* settings = audio->addAction(tr("Settings…"), this, &MainWindow::applicationSettings);
+  settings->setMenuRole(QAction::PreferencesRole);
+  settings->setShortcut(QKeySequence::Preferences);
   m_arm_input_action = audio->addAction(tr("Arm audio input"));
   m_arm_input_action->setCheckable(true);
   connect(m_arm_input_action, &QAction::triggered, this, &MainWindow::armInput);
@@ -610,6 +531,25 @@ void MainWindow::build()
 
   m_presets = new pxs::presetview::PresetView(m_tree, nullptr, this);
   m_presets->setRecaller([this](int index) { return recallPreset(index); });
+  m_presets->setDefaultFade(std::clamp(QSettings().value("presets/defaultFade", 1.).toDouble(), 0., 3600.));
+  std::vector<pxs::presetview::CustomScope> customScopes;
+  const auto savedScopes = QJsonDocument::fromJson(QSettings().value("presets/customScopes").toByteArray()).array();
+  for(const auto item : savedScopes)
+  {
+    const auto scope = item.toObject();
+    pxs::presetview::CustomScope saved{scope.value("id").toString(), scope.value("name").toString(), {}};
+    for(const auto path : scope.value("paths").toArray())
+      saved.paths.append(path.toString());
+    if(!saved.id.isEmpty() && !saved.name.isEmpty())
+      customScopes.push_back(std::move(saved));
+  }
+  m_presets->setCustomScopes(std::move(customScopes));
+  connect(m_presets, &pxs::presetview::PresetView::customScopesChanged, this, [this] {
+    QJsonArray scopes;
+    for(const auto& scope : m_presets->customScopes())
+      scopes.append(QJsonObject{{"id", scope.id}, {"name", scope.name}, {"paths", QJsonArray::fromStringList(scope.paths)}});
+    QSettings().setValue("presets/customScopes", QJsonDocument(scopes).toJson(QJsonDocument::Compact));
+  });
   if(auto* fields = m_presets->inspector()->findChild<QTreeWidget*>())
   {
     fields->header()->resizeSection(0, 250);
@@ -618,6 +558,7 @@ void MainWindow::build()
   m_presets->setMinimumHeight(300);
   m_presets->setMaximumHeight(600);
   sections->addWidget(m_presets);
+  sections->handle(1)->setEnabled(false);
   sections->setStretchFactor(0, 0);
   sections->setStretchFactor(1, 1);
   m_presets->hide();
@@ -850,26 +791,18 @@ void MainWindow::build()
       for(const P id : {WinX, WinY})
       {
         const auto& d = defs[id];
-        auto* field = new QDoubleSpinBox;
-        field->setObjectName(QStringLiteral("windowValue"));
+        auto* field = new SliderField;
         field->setAccessibleName(tr(d.label));
         field->setDecimals(d.decimals);
         field->setRange(d.min, d.max);
         field->setSingleStep(0.01);
         field->setValue(d.def);
-        field->setKeyboardTracking(false);
-        field->setButtonSymbols(QAbstractSpinBox::NoButtons);
-        field->setAlignment(Qt::AlignCenter);
-        field->setFixedHeight(field_h);
-        field->setMinimumWidth(60);
+        field->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         field->setToolTip(tr(d.help));
-        connect(field, &QDoubleSpinBox::valueChanged, this, [this, id](double v) { set(id, v, From::Panel); });
-        m_refresh[id] = [field](double v) {
-          const QSignalBlocker blocker(field);
-          field->setValue(v);
-        };
+        connect(field, &SliderField::valueEdited, this, [this, id](double v) { set(id, v, From::Panel); });
+        m_refresh[id] = [field](double v) { field->setValue(v); };
         m_widget[id] = field;
-        windowValues->addWidget(captioned(field, tr(d.label), id), 1);
+        windowValues->addWidget(captioned(field, tr(d.label), id, Qt::Alignment{}), 1);
       }
       col->addLayout(windowValues);
     }
@@ -931,6 +864,7 @@ void MainWindow::build()
   bar->addWidget(outputMeters);
   root->addStretch(1);
   root->addWidget(foot);
+  root->addStretch(1);
 
   m_drawer = new QWidget(central);
   m_drawer->setFixedWidth(drawer_w);
@@ -965,11 +899,11 @@ void MainWindow::build()
       setDrawerOpen(2, !m_fx_chip->isChecked());
   });
 
-  auto* keyboard = view->addAction(tr("Play notes with computer keyboard"));
-  keyboard->setCheckable(true);
+  m_computer_keyboard_action = view->addAction(tr("Play notes with computer keyboard"));
+  m_computer_keyboard_action->setCheckable(true);
   m_computer_keyboard = QSettings().value("midi/computerKeyboard", true).toBool();
-  keyboard->setChecked(m_computer_keyboard);
-  connect(keyboard, &QAction::toggled, this, [this](bool enabled) {
+  m_computer_keyboard_action->setChecked(m_computer_keyboard);
+  connect(m_computer_keyboard_action, &QAction::toggled, this, [this](bool enabled) {
     if(!enabled)
       releaseComputerKeys();
     m_computer_keyboard = enabled;
@@ -1007,7 +941,7 @@ void MainWindow::fillPresetMenu()
       b->click();
     statusBar()->showMessage(tr("Preset updated"), 3000);
   });
-  connect(m_preset_menu->addAction(tr("New preset from the sound as it is")), &QAction::triggered, this, [this] {
+  connect(m_preset_menu->addAction(tr("New preset")), &QAction::triggered, this, [this] {
     m_presets->captureCurrent();
   });
 }
@@ -1019,14 +953,25 @@ void MainWindow::setDrawerOpen(int tab, bool on)
     if(on == m_presets->isHidden())
     {
       auto* sections = static_cast<QSplitter*>(centralWidget());
-      const int topHeight = sections->widget(0)->height();
-      if(!on)
-        m_preset_height = m_presets->height();
-      const int delta = m_preset_height + sections->handleWidth();
-      m_presets->setVisible(on);
-      resize(width(), height() + (on ? delta : -delta));
+      auto* instrument = sections->widget(0);
       if(on)
-        sections->setSizes({topHeight, m_preset_height});
+      {
+        m_compact_height = height();
+        const int baseHeight = m_compact_height + sections->handleWidth();
+        instrument->setFixedHeight(instrument->height());
+        setMaximumHeight(baseHeight + m_presets->maximumHeight());
+        setMinimumHeight(baseHeight + m_presets->minimumHeight());
+        m_presets->show();
+        resize(width(), baseHeight + m_preset_height);
+      }
+      else
+      {
+        m_preset_height = std::clamp(m_presets->height(), m_presets->minimumHeight(), m_presets->maximumHeight());
+        m_presets->hide();
+        instrument->setMinimumHeight(0);
+        instrument->setMaximumHeight(QWIDGETSIZE_MAX);
+        setFixedHeight(m_compact_height);
+      }
     }
     syncDrawerButtons();
     return;
@@ -1088,6 +1033,27 @@ std::vector<std::pair<QString, QString>> MainWindow::scopes() const
   return result;
 }
 
+QString MainWindow::presetValueLabel(const std::string& path, const std::string& value) const
+{
+  if(path == "/effects/chain")
+  {
+    const auto state = snapshotState(value);
+    const auto count = state.value("effects").toArray().size();
+    if(count == 0)
+      return tr("No effects");
+    const auto summary = count == 1 ? tr("1 effect") : tr("%1 effects").arg(count);
+    return state.value("enabled").toBool(true) ? summary : tr("%1 · Bypassed").arg(summary);
+  }
+  if(path == "/mapping/state")
+  {
+    const auto count = snapshotState(value).value("interactions").toArray().size();
+    if(count == 0)
+      return tr("No MIDI mappings");
+    return count == 1 ? tr("1 MIDI mapping") : tr("%1 MIDI mappings").arg(count);
+  }
+  return {};
+}
+
 void MainWindow::queueParameterSync()
 {
   if(m_parameter_sync_pending)
@@ -1121,8 +1087,21 @@ void MainWindow::syncParameterTree()
       const bool integral = !effects && value.isDouble() && std::abs(value.toDouble()) <= std::numeric_limits<int>::max()
                             && std::trunc(value.toDouble()) == value.toDouble()
                             && (route.last() == "channel" || route.last() == "number" || route.last() == "argument");
-      const auto type = value.isBool() ? Type::Bool : value.isString() ? Type::Text : integral ? Type::Int : Type::Float;
+      std::vector<std::string> choices;
+      if(!effects && route.size() == 3 && route.first() == "interactions" && value.isString())
+      {
+        if(route.last() == "source")
+          choices = {"keyboard", "midi", "osc", "internal", "audio", "device"};
+        else if(route.last() == "message")
+          choices = {"cc", "note", "pitch_bend", "program"};
+        else if(route.last() == "takeover")
+          choices = {"jump", "pickup"};
+      }
+      const auto type = !choices.empty() ? Type::Choice : value.isBool() ? Type::Bool
+                      : value.isString() ? Type::Text : integral ? Type::Int : Type::Float;
       auto parameter = std::make_unique<Parameter>(address, route.last().toStdString(), type);
+      if(!choices.empty())
+        parameter->choices(std::move(choices));
       if(value.isDouble() && (!effects || !m_fx_panel->configureField(route, *parameter)))
         parameter->range(-1.e12, 1.e12).unbounded();
       const bool readOnly = effects && route.last() == "kind";
@@ -1203,7 +1182,7 @@ bool MainWindow::recallPreset(int index)
         restored = replaceField(restored, route, current);
     });
     if(!hasFields)
-      continue; // Old presets still recall their original snapshot with the library's timing.
+      continue; // A scope can capture a snapshot with its timing and omit the individual fields.
     const auto* node = m_tree.find(path);
     if(node && !node->locked && restored.toObject() != live)
     {
@@ -1412,7 +1391,6 @@ void MainWindow::setBelaMode(bool active)
   m_connect_bela->setEnabled(!active);
   m_use_local->setEnabled(active);
   m_file_menu->setEnabled(!active);
-  m_audio_settings_action->setEnabled(!active);
   m_arm_input_action->setEnabled(!active);
   updateCapture();
   m_library_action->setEnabled(!active);
@@ -1584,15 +1562,39 @@ void MainWindow::onMidiEvent(const InteractionEvent& e)
   }
 }
 
-void MainWindow::audioSettings()
+void MainWindow::applicationSettings()
 {
   QDialog dlg(this);
-  dlg.setWindowTitle(tr("Audio and MIDI"));
-  auto* form = new QFormLayout(&dlg);
+  dlg.setWindowTitle(tr("Krumb Settings"));
+  auto* layout = new QVBoxLayout(&dlg);
+  auto* tabs = new QTabWidget;
+  layout->addWidget(tabs);
+  auto* audioPage = new QWidget;
+  auto* form = new QFormLayout(audioPage);
+  tabs->addTab(audioPage, tr("Audio"));
+  tabs->setTabEnabled(0, !m_remote.active());
+  auto* midiPage = new QWidget;
+  auto* midiForm = new QFormLayout(midiPage);
+  tabs->addTab(midiPage, tr("MIDI"));
+  auto* presetsPage = new QWidget;
+  auto* presetsForm = new QFormLayout(presetsPage);
+  tabs->addTab(presetsPage, tr("Presets"));
+  auto* fade = new QDoubleSpinBox;
+  fade->setRange(0., 3600.);
+  fade->setDecimals(3);
+  fade->setSingleStep(0.1);
+  fade->setSuffix(tr(" s"));
+  fade->setValue(QSettings().value("presets/defaultFade", 1.).toDouble());
+  presetsForm->addRow(tr("Default preset fade"), fade);
+  auto* keyboard = new QCheckBox(tr("Play notes with computer keyboard"));
+  keyboard->setChecked(m_computer_keyboard);
+  midiForm->addRow(keyboard);
   auto* device = new QComboBox;
   device->addItem(tr("Default output"), QByteArray{});
   for(const auto& d : QMediaDevices::audioOutputs())
     device->addItem(d.description(), d.id());
+  if(!m_audio_settings.device.isEmpty() && device->findData(m_audio_settings.device) < 0)
+    device->addItem(tr("Unavailable output"), m_audio_settings.device);
   device->setCurrentIndex(std::max(0, device->findData(m_audio_settings.device)));
   auto* input = new QComboBox;
   input->addItem(tr("Default input"), QByteArray{});
@@ -1645,18 +1647,38 @@ void MainWindow::audioSettings()
     midi->addItem(tr("None"), QString{});
     for(const auto& n : pxs::midi::inputNames())
       midi->addItem(n, n);
+    if(!m_midi_name.isEmpty() && midi->findData(m_midi_name) < 0)
+      midi->addItem(tr("%1 (unavailable)").arg(m_midi_name), m_midi_name);
     midi->setCurrentIndex(std::max(0, midi->findData(m_midi_name)));
-    form->addRow(tr("MIDI input"), midi);
+    midiForm->addRow(tr("MIDI input"), midi);
   }
   else
-    form->addRow(tr("MIDI input"), new QLabel(tr("not available in this build")));
+    midiForm->addRow(tr("MIDI input"), new QLabel(tr("Not available in this build")));
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
   connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-  form->addRow(buttons);
+  layout->addWidget(buttons);
   if(dlg.exec() != QDialog::Accepted)
     return;
 
+  QSettings().setValue("presets/defaultFade", fade->value());
+  m_presets->setDefaultFade(fade->value());
+  m_computer_keyboard_action->setChecked(keyboard->isChecked());
+  if(midi && midi->currentData().toString() != m_midi_name)
+  {
+    QMutexLocker lock(&m_midi_lock);
+    m_midi_name = midi->currentData().toString();
+    QSettings().setValue("midi/input", m_midi_name);
+  }
+
+  if(m_remote.active()
+     || (m_audio_settings.device == device->currentData().toByteArray()
+         && m_audio_settings.inputDevice == input->currentData().toByteArray()
+         && m_audio_settings.inputChannels == inputChannels->value()
+         && m_audio_settings.rate == rate->currentData().toInt()
+         && m_audio_settings.channels == channels->value()
+         && m_audio_settings.bufferMs == buffer->value()))
+    return;
   const int outputCount = std::min(channels->value(), std::max(1, selectedOutput().maximumChannelCount()));
   if(!m_fx_panel->supportsOutputCount(outputCount))
   {
@@ -1687,12 +1709,6 @@ void MainWindow::audioSettings()
   m_fx_panel->refresh();
   if(restartInput)
     armInput(true);
-  if(midi && midi->currentData().toString() != m_midi_name)
-  {
-    QMutexLocker lock(&m_midi_lock);
-    m_midi_name = midi->currentData().toString();
-    QSettings().setValue("midi/input", m_midi_name);
-  }
 }
 
 void MainWindow::armInput(bool on)
@@ -2248,7 +2264,6 @@ bool MainWindow::saveProject(bool ask, bool collect)
   for(const auto& p : m_presets->presets())
     presets.append(QJsonDocument::fromJson(QByteArray::fromStdString(p.toJson())).object());
   o["presets"] = presets;
-  o["parameter_presets"] = true;
 
   // All of project.json or the one there before, never half of it
   QSaveFile f(root.filePath("project.json"));
@@ -2306,9 +2321,8 @@ void MainWindow::readProject(const QString& dir)
 
   std::vector<pxs::core::tree::Preset> presets;
   for(const auto& v : o["presets"].toArray())
-    presets.push_back(migratePreset(pxs::core::tree::Preset::fromJson(
-        QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact).toStdString()),
-        !o["parameter_presets"].toBool()));
+    presets.push_back(pxs::core::tree::Preset::fromJson(
+        QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact).toStdString()));
   m_preset_playback.clear();
   m_presets->setPresets(presets);
 
@@ -2372,29 +2386,17 @@ QWidget* MainWindow::buildMidiPanel()
   auto* v = new QVBoxLayout(page);
   v->setContentsMargins(8, 8, 8, 8);
   v->setSpacing(6);
-  v->setAlignment(Qt::AlignTop);
   m_map_hint = new QLabel(tr("Click MIDI learn, then a control or its Spread value. Move a MIDI controller to map it."));
   m_map_hint->setObjectName("caption");
   m_map_hint->setWordWrap(true);
   v->addWidget(m_map_hint);
   m_map_list = new QListWidget;
-  m_map_list->setFixedHeight(96);
   v->addWidget(m_map_list);
   m_map_remove = new QPushButton(tr("Remove mapping"));
   m_map_remove->setEnabled(false);
   v->addWidget(m_map_remove);
   m_filters = new pxs::filterview::FilterEditor;
-  m_filters->setFitContent(true);
-  m_map_scroll = new QScrollArea;
-  m_map_scroll->setWidgetResizable(true);
-  m_map_scroll->setFrameShape(QFrame::NoFrame);
-  auto* filterPanel = new QWidget;
-  auto* filterLayout = new QVBoxLayout(filterPanel);
-  filterLayout->setContentsMargins(0, 0, 0, 0);
-  filterLayout->addWidget(m_filters);
-  filterLayout->addStretch();
-  m_map_scroll->setWidget(filterPanel);
-  v->addWidget(m_map_scroll, 1);
+  v->addWidget(m_filters, 1);
   connect(m_map.get(), &MidiMap::changed, this, &MainWindow::refreshMidiList);
   connect(m_map.get(), &MidiMap::learnedAs, this, [this](quint64 id) {
     m_map_selected = id;
@@ -2445,6 +2447,9 @@ void MainWindow::refreshMidiList()
     if(it.id == m_map_selected)
       select = m_map_list->count() - 1;
   }
+  const int rowHeight = std::max(m_map_list->sizeHintForRow(0), m_map_list->fontMetrics().height() + 6);
+  const int listHeight = std::max(1, m_map_list->count()) * rowHeight + 2 * m_map_list->frameWidth();
+  m_map_list->setFixedHeight(std::min(96, listHeight));
   m_map_list->setCurrentRow(select);
   m_map_remove->setEnabled(select >= 0);
   m_map_selected = select >= 0 ? m_map_selected : 0;
@@ -2457,7 +2462,7 @@ void MainWindow::showMidiSelection()
   auto* item = m_map_list->currentItem();
   m_map_selected = item ? item->data(Qt::UserRole).toULongLong() : 0;
   m_map_remove->setEnabled(item);
-  m_map_scroll->setVisible(item);
+  m_filters->setVisible(item);
   if(!item)
   {
     m_filters->clearSignal();

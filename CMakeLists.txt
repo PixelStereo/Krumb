@@ -23,12 +23,6 @@ if(WIN32)
 endif()
 
 add_subdirectory(third_party/pxs-faust EXCLUDE_FROM_ALL)
-if(NOT TARGET pxs::effectsview)
-  add_library(krumb_effectsview STATIC third_party/pxs-qt-effectsview/EffectsView.cpp)
-  add_library(pxs::effectsview ALIAS krumb_effectsview)
-  target_include_directories(krumb_effectsview PUBLIC third_party/pxs-qt-effectsview)
-  target_link_libraries(krumb_effectsview PUBLIC pxs::widgets pxs::theme)
-endif()
 
 add_executable(Krumb WIN32 MACOSX_BUNDLE ${KRUMB_ICON}
   src/main.cpp src/mainwindow.cpp src/mainwindow.hpp
