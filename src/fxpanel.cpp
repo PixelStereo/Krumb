@@ -57,7 +57,9 @@ pxs::EffectEditor FxPanel::effect(int row) const
   const auto effect = m_effects[std::size_t(row)];
   pxs::EffectEditor editor;
   editor.name = text(effect->model().name);
+  editor.id = m_ids.at(row);
   editor.enabled = effect->enabled();
+  editor.takeOutputPeak = [effect] { return effect->takeOutputPeak(); };
   editor.fields.push_back({tr("Wet"), tr(" %"), 0., 100., effect->wet() * 100., 1.});
   int cutoff = -1, resonance = -1;
   for(std::size_t i = 0; i < effect->controls().size(); ++i)
