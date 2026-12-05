@@ -8,6 +8,8 @@
 #include <QVBoxLayout>
 #include <QUuid>
 
+#include <algorithm>
+
 namespace app
 {
 namespace
@@ -15,6 +17,20 @@ namespace
 QString text(std::string_view value)
 {
   return QString::fromUtf8(value.data(), qsizetype(value.size()));
+}
+
+std::string oscQueryUnit(std::string_view unit)
+{
+  if(unit == "Hz") return "time.hz";
+  if(unit == "ms") return "time.ms";
+  if(unit == "dB") return "gain.db-raw";
+  return {};
+}
+
+pxs::core::tree::DisplayScale displayScale(const pxs::faust::Control& control)
+{
+  using Scale = pxs::core::tree::DisplayScale;
+  return control.scale == pxs::faust::ControlScale::Logarithmic ? Scale::Logarithmic : Scale::Linear;
 }
 }
 
@@ -66,22 +82,18 @@ pxs::EffectEditor FxPanel::effect(int row) const
   {
     const auto& control = effect->controls()[i];
     auto name = text(control.name);
-    QString suffix;
-    if(name == "cutoff" || name.endsWith("_Hz", Qt::CaseInsensitive))
-      suffix = tr(" Hz");
-    else if(name.endsWith("_dB", Qt::CaseInsensitive))
-      suffix = tr(" dB");
-    else if(name.endsWith("_ms", Qt::CaseInsensitive))
-      suffix = tr(" ms");
-    if(name.endsWith("_Hz", Qt::CaseInsensitive) || name.endsWith("_dB", Qt::CaseInsensitive)
-       || name.endsWith("_ms", Qt::CaseInsensitive))
-      name.chop(3);
+    const auto unit = text(control.unit);
+    const auto suffix = unit.isEmpty() ? QString{} : QStringLiteral(" ") + unit;
+    const auto nameSuffix = QStringLiteral("_") + unit;
+    if(!unit.isEmpty() && name.endsWith(nameSuffix, Qt::CaseInsensitive))
+      name.chop(nameSuffix.size());
     name.replace('_', ' ');
     if(!name.isEmpty())
       name[0] = name[0].toUpper();
     if(control.name == "cutoff") cutoff = int(i) + 1;
     if(control.name == "resonance") resonance = int(i) + 1;
-    editor.fields.push_back({name, suffix, control.minimum, control.maximum, effect->value(i), control.step});
+    editor.fields.push_back({name, suffix, control.minimum, control.maximum, effect->value(i),
+                             control.step, displayScale(control)});
   }
   const int rate = int(m_host.rate());
   if(effect->model().plot != pxs::faust::Plot::None)
@@ -137,8 +149,11 @@ void FxPanel::removeEffect(int row)
 
 void FxPanel::moveEffect(int row, int target)
 {
-  std::swap(m_effects[std::size_t(row)], m_effects[std::size_t(target)]);
-  m_ids.swapItemsAt(row, target);
+  if(row < target)
+    std::rotate(m_effects.begin() + row, m_effects.begin() + row + 1, m_effects.begin() + target + 1);
+  else
+    std::rotate(m_effects.begin() + target, m_effects.begin() + row, m_effects.begin() + row + 1);
+  m_ids.move(row, target);
   m_host.effects().replace(m_effects);
   if(changed) changed();
 }
@@ -186,7 +201,8 @@ bool FxPanel::configureField(const QStringList& path, pxs::core::tree::Parameter
     for(const auto& control : m_effects[std::size_t(row)]->controls())
       if(text(control.name) == path.value(3))
       {
-        parameter.range(control.minimum, control.maximum).step(control.step);
+        parameter.range(control.minimum, control.maximum).step(control.step)
+                 .unit(oscQueryUnit(control.unit)).displayScale(displayScale(control));
         return true;
       }
   return false;
