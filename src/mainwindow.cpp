@@ -347,7 +347,7 @@ class ControlDial final : public pxs::RangeKnob
 {
 public:
   ControlDial(const app::Def& d, bool withSpread)
-      : pxs::RangeKnob(d.label), m_skew(d.skew)
+      : pxs::RangeKnob(d.label)
   {
     setRange(d.min, d.max);
     setSkew(d.skew);
@@ -383,27 +383,7 @@ public:
 
   QSize sizeHint() const override { return layout()->sizeHint(); }
 
-protected:
-  void paintEvent(QPaintEvent* event) override
-  {
-    pxs::RangeKnob::paintEvent(event);
-    if(!hasSpread() || spread() <= 0.)
-      return;
-
-    const double n = std::pow((value() - minimum()) / (maximum() - minimum()), 1. / m_skew);
-    const double lo = std::max(0., n - spread());
-    const double hi = std::min(1., n + spread());
-    const auto* caption = findChild<QLabel*>("caption");
-    const QRectF ring((width() - dial_px) / 2. + 2, caption->geometry().bottom() + 5, dial_px - 4, dial_px - 4);
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setOpacity(isEnabled() ? 1. : 0.35);
-    p.setPen(QPen(pxs::current().fill, 2.8, Qt::SolidLine, Qt::RoundCap));
-    p.drawArc(ring, qRound((225 - 270 * lo) * 16), qRound(-270 * (hi - lo) * 16));
-  }
-
 private:
-  double m_skew;
   SliderField* m_spreadField{};
 };
 
