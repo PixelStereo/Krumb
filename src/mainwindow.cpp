@@ -60,7 +60,6 @@
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QListWidget>
-#include <QScrollArea>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QToolTip>
@@ -2417,16 +2416,7 @@ QWidget* MainWindow::buildMidiPanel()
   m_map_remove->setEnabled(false);
   v->addWidget(m_map_remove);
   m_filters = new pxs::filterview::FilterEditor;
-  m_filters->setFitContent(true);
-  m_map_scroll = new QScrollArea;
-  m_map_scroll->setWidgetResizable(true);
-  m_map_scroll->setFrameShape(QFrame::NoFrame);
-  auto* filterPanel = new QWidget;
-  auto* filterLayout = new QVBoxLayout(filterPanel);
-  filterLayout->setContentsMargins(0, 0, 0, 0);
-  filterLayout->addWidget(m_filters, 0, Qt::AlignTop);
-  m_map_scroll->setWidget(filterPanel);
-  v->addWidget(m_map_scroll, 1);
+  v->addWidget(m_filters, 1);
   connect(m_map.get(), &MidiMap::changed, this, &MainWindow::refreshMidiList);
   connect(m_map.get(), &MidiMap::learnedAs, this, [this](quint64 id) {
     m_map_selected = id;
@@ -2492,7 +2482,7 @@ void MainWindow::showMidiSelection()
   auto* item = m_map_list->currentItem();
   m_map_selected = item ? item->data(Qt::UserRole).toULongLong() : 0;
   m_map_remove->setEnabled(item);
-  m_map_scroll->setVisible(item);
+  m_filters->setVisible(item);
   if(!item)
   {
     m_filters->clearSignal();

@@ -18,7 +18,6 @@
 #include <QJsonValue>
 #include <map>
 #include <QMenu>
-#include <QScrollArea>
 #include <QMutex>
 #include <QPushButton>
 #include <QToolButton>
@@ -191,7 +190,6 @@ private:
   QListWidget* m_map_list{};
   QLabel* m_map_hint{};
   QPushButton* m_map_remove{};
-  QScrollArea* m_map_scroll{};
   pxs::filterview::FilterEditor* m_filters{};
   quint64 m_map_selected{0};
   std::array<bool, 128> m_computer_notes{};
