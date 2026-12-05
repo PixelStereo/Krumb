@@ -102,6 +102,7 @@ public:
     float all{1.f};
     int a{-1};
     float at_a{}, at_b{};
+    bool operator==(const Pan&) const = default;
     float weight(int channel) const noexcept
     {
       if(a >= 0 && channel == a)

@@ -106,6 +106,22 @@ int main()
     run(routed, 4, 25);
     const auto last = routed.outputRoute();
     CHECK(last.pan.weight(3) == 1.f && last.pan.weight(2) == 0.f, "full spread must target the chosen output");
+
+    auto folder = std::make_shared<Library>();
+    folder->folder = {sine(1), sine(2)};
+    folder->folder[0]->name = "a.wav";
+    folder->folder[1]->name = "b.wav";
+    routed.setLibrary(folder);
+    routed.set(Source, FolderSource);
+    routed.set(SoundOrder, 3); // Alphabetical
+    routed.set(ChannelMode, PerFileOutput);
+    routed.trigger();
+    run(routed, 4, 25);
+    CHECK(routed.outputRoute().pan.weight(0) == 1.f, "the first file must route to the first output");
+    routed.trigger();
+    run(routed, 4, 25);
+    CHECK(routed.currentFile() == 0 && routed.outputRoute().pan.weight(1) == 1.f,
+          "output routing must follow grains from files other than the displayed waveform");
   }
 
   h.set(Quantize, 4); // 1/8

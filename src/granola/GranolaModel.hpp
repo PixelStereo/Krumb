@@ -828,6 +828,7 @@ public:
     Grain::Pan pan;
     int channels{}, mode{};
     float spread{};
+    bool operator==(const OutputRoute&) const = default;
   } last_output_route;
   int output_limit{max_outputs};
   // Channel Mode Circular: the output of the next grain

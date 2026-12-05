@@ -116,7 +116,6 @@ Host::Host()
           m_visual_frame.grains[i] = {h->id[i], h->path[i], h->firstFrame[i],
                                       h->progress[i], h->seconds[i]};
         m_visual_frame.count = n;
-        m_output_route = g->last_output_route;
       }
       m_head_count.store(n, std::memory_order_relaxed);
       m_scanning.store(h->scanning, std::memory_order_relaxed);
@@ -380,6 +379,10 @@ void Host::render(float* out, int frames, int channels) noexcept
     for(int c = 0; c < outs && c < int(m_out.size()); c++)
       std::fill_n(m_out[c].data(), n, 0.);
     (*g)(t);
+    // Routing also follows grains reading a different file from the waveform.
+    if(g->last_output_route != m_output_route)
+      if(std::unique_lock lock{m_visual_lock, std::try_to_lock}; lock)
+        m_output_route = g->last_output_route;
 
     const int made = std::min<int>(g->outputs.audio.channels, int(m_out.size()));
     float* o = out + std::size_t(done) * channels;
