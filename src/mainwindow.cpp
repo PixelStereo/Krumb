@@ -579,6 +579,7 @@ void MainWindow::build()
   m_presets->setMinimumHeight(300);
   m_presets->setMaximumHeight(600);
   sections->addWidget(m_presets);
+  sections->handle(1)->setEnabled(false);
   sections->setStretchFactor(0, 0);
   sections->setStretchFactor(1, 1);
   m_presets->hide();
@@ -973,21 +974,24 @@ void MainWindow::setDrawerOpen(int tab, bool on)
     if(on == m_presets->isHidden())
     {
       auto* sections = static_cast<QSplitter*>(centralWidget());
-      const int topHeight = sections->widget(0)->height();
+      auto* instrument = sections->widget(0);
       if(on)
       {
         m_compact_height = height();
-        setMinimumHeight(0);
-        setMaximumHeight(QWIDGETSIZE_MAX);
+        const int baseHeight = m_compact_height + sections->handleWidth();
+        instrument->setFixedHeight(instrument->height());
+        setMaximumHeight(baseHeight + m_presets->maximumHeight());
+        setMinimumHeight(baseHeight + m_presets->minimumHeight());
         m_presets->show();
-        resize(width(), m_compact_height + m_preset_height + sections->handleWidth());
-        sections->setSizes({topHeight, m_preset_height});
+        resize(width(), baseHeight + m_preset_height);
       }
       else
       {
         m_preset_height = std::clamp(m_presets->height(), m_presets->minimumHeight(), m_presets->maximumHeight());
         m_presets->hide();
-        setFixedHeight(std::max(m_compact_height, minimumSizeHint().height()));
+        instrument->setMinimumHeight(0);
+        instrument->setMaximumHeight(QWIDGETSIZE_MAX);
+        setFixedHeight(m_compact_height);
       }
     }
     syncDrawerButtons();
