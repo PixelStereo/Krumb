@@ -24,6 +24,9 @@ endif()
 
 add_subdirectory(third_party/pxs-faust EXCLUDE_FROM_ALL)
 
+# Build the effects changes from the pinned public sources.
+include(cmake/PatchedEffects.cmake)
+
 add_executable(Krumb WIN32 MACOSX_BUNDLE ${KRUMB_ICON}
   src/main.cpp src/mainwindow.cpp src/mainwindow.hpp
   src/belaremote.cpp src/belaremote.hpp
@@ -67,6 +70,9 @@ target_link_libraries(loader_test PRIVATE Qt6::Core Qt6::Multimedia pxs::faust)
 
 # The processor and its host, without Qt: ctest
 enable_testing()
+add_executable(effect_meter_test "${KRUMB_PATCHED_EFFECTS}/pxs-faust/tests/effects_test.cpp")
+target_link_libraries(effect_meter_test PRIVATE pxs::faust)
+add_test(NAME effect_meter COMMAND effect_meter_test)
 add_test(NAME capture_wav COMMAND loader_test --capture-roundtrip)
 add_executable(host_test tests/host_test.cpp src/host.cpp src/granola/GranolaModel.cpp src/granola/grain.cpp)
 target_include_directories(host_test PRIVATE src/compat src/granola)
