@@ -79,8 +79,7 @@ int main(int argc, char** argv)
     if(wh.size() == 2)
       at = {wh[0].toInt(), wh[1].toInt()};
   }
-  w.setFixedWidth(at.expandedTo(w.minimumSizeHint()).width());
-  w.resize(at.expandedTo(w.minimumSizeHint()));
+  w.setFixedSize(at.expandedTo(w.minimumSizeHint()));
   w.show();
   a.setWindow(w);
   if(!parser.positionalArguments().isEmpty())

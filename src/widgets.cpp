@@ -1,7 +1,6 @@
 #include "widgets.hpp"
 
 #include "Window.hpp"
-#include "logo.hpp"
 
 #include <Fields.h>
 #include <pxs/Theme.h>
@@ -689,16 +688,12 @@ void WaveformView::paintEvent(QPaintEvent*)
     p.setPen(QPen(edge, 1.5, Qt::DashLine));
     p.setBrush(Qt::NoBrush);
     p.drawRoundedRect(QRectF(rect()).adjusted(14, 14, -14, -14), 12, 12);
-    // The mark, the invitation and what it takes, centred as one block
-    const double lh = std::clamp(h * 0.26, 24., 64.), lw = lh * 424. / 256.;
     QFont big = font();
     big.setPointSizeF(big.pointSizeF() * 1.35);
-    const double block = lh + 12 + QFontMetricsF(big).height() + 6 + 2 * QFontMetricsF(font()).height();
-    const double top = std::max(18., (h - block) / 2.);
-    app::paintLogo(p, QRectF(w / 2. - lw / 2, top, lw, lh));
+    const double block = QFontMetricsF(big).height() + 6 + 2 * QFontMetricsF(font()).height();
+    const double ty = std::max(18., (h - block) / 2.);
     p.setFont(big);
     p.setPen(pal.text);
-    const double ty = top + lh + 12;
     p.drawText(QRectF(0, ty, w, QFontMetricsF(big).height()), Qt::AlignHCenter | Qt::AlignTop, tr("Drop a sound or a folder here"));
     p.setFont(font());
     p.setPen(pal.muted);

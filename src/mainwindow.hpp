@@ -161,6 +161,7 @@ private:
   QLabel* m_osc_status{};
   pxs::presetview::PresetView* m_presets{};
   int m_preset_height{300};
+  int m_compact_height{};
   bool m_parameter_sync_pending{};
   std::map<std::string, QJsonValue> m_dynamic_parameters;
   pxs::core::tree::PresetPlayback m_preset_playback;

@@ -969,7 +969,7 @@ void MainWindow::fillPresetMenu()
       b->click();
     statusBar()->showMessage(tr("Preset updated"), 3000);
   });
-  connect(m_preset_menu->addAction(tr("New preset from the sound as it is")), &QAction::triggered, this, [this] {
+  connect(m_preset_menu->addAction(tr("New preset")), &QAction::triggered, this, [this] {
     m_presets->captureCurrent();
   });
 }
@@ -982,13 +982,21 @@ void MainWindow::setDrawerOpen(int tab, bool on)
     {
       auto* sections = static_cast<QSplitter*>(centralWidget());
       const int topHeight = sections->widget(0)->height();
-      if(!on)
-        m_preset_height = m_presets->height();
-      const int delta = m_preset_height + sections->handleWidth();
-      m_presets->setVisible(on);
-      resize(width(), height() + (on ? delta : -delta));
       if(on)
+      {
+        m_compact_height = height();
+        setMinimumHeight(0);
+        setMaximumHeight(QWIDGETSIZE_MAX);
+        m_presets->show();
+        resize(width(), m_compact_height + m_preset_height + sections->handleWidth());
         sections->setSizes({topHeight, m_preset_height});
+      }
+      else
+      {
+        m_preset_height = std::clamp(m_presets->height(), m_presets->minimumHeight(), m_presets->maximumHeight());
+        m_presets->hide();
+        setFixedHeight(std::max(m_compact_height, minimumSizeHint().height()));
+      }
     }
     syncDrawerButtons();
     return;
