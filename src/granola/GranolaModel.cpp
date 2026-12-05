@@ -323,7 +323,8 @@ int Granola::output_channels(int sound_channels) const noexcept
   // Spread needs two outputs: as many as channels read gives two for a mono
   // read. Output Channels says how many there are; over one, Spread places
   // every grain in it.
-  return inputs.spread > 0.f && inputs.out_channels <= 0 ? std::max(n, 2) : n;
+  const int wanted = inputs.spread > 0.f && inputs.out_channels <= 0 ? std::max(n, 2) : n;
+  return std::min(wanted, output_limit);
 }
 
 void Granola::send_playheads(int frames, const GrainSource& cur)
@@ -421,53 +422,60 @@ void Granola::spread_grain(Grain& g, int places, int file) noexcept
       case mode::PerFile:
         fixed = std::max(file, 0) % places;
         break;
+      case mode::Manual:
       case mode::Random:
       default:
         break;
     }
 
-  auto& pan = g.m_pan;
-  pan = {};
   // 0: in all of them alike; 1: between two neighbouring ones (1-D VBAP);
   // 2: in one of them
   const float sp = std::clamp(inputs.spread.value, 0.f, 2.f);
-  if(sp <= 0.f || places <= 1)
-    return;
-  int speaker{}, a{};
-  float wa{}, wb{};
-  if(fixed >= 0)
+  const auto channelMode = inputs.channel_mode.value;
+  float position = 0.f;
+  int speaker = 0;
+  if(sp > 0.f && places > 1)
   {
-    // On the output itself: the pair it starts, or for the last one the
-    // pair it ends
-    speaker = fixed;
-    a = std::min(fixed, places - 2);
-    wa = float(a == fixed);
-    wb = float(a != fixed);
+    if(channelMode == mode::Manual)
+    {
+      position = inputs.output_position.value * float(places - 1);
+      speaker = int(std::round(position));
+    }
+    else if(fixed >= 0)
+    {
+      position = float(fixed);
+      speaker = fixed;
+    }
+    else
+    {
+      // Draw a loudspeaker with uniform probability and a position around it.
+      const float u = std::uniform_real_distribution<float>(0.f, float(places))(rd);
+      speaker = std::min(int(u), places - 1);
+      position = u - 0.5f;
+    }
   }
-  else
-  {
-    // A loudspeaker, each as likely, and a place around it
-    const float u = std::uniform_real_distribution<float>(0.f, float(places))(rd);
-    speaker = std::min(int(u), places - 1);
-    const float x = std::clamp(u - 0.5f, 0.f, float(places - 1));
-    a = std::min(int(x), places - 2);
-    const float t = x - a;
-    // Between a and a + 1 at the same power wherever it is
-    constexpr float half_pi = std::numbers::pi_v<float> / 2.f;
-    wa = std::cos(t * half_pi);
-    wb = std::sin(t * half_pi);
-  }
+  g.m_pan = output_pan(sp, places, position, speaker);
+  last_output_route = {g.m_pan, places, int(channelMode), sp};
+}
+
+Grain::Pan Granola::output_pan(float spread, int places, float position, int speaker) noexcept
+{
+  if(spread <= 0.f || places <= 1)
+    return {};
+  const float x = std::clamp(position, 0.f, float(places - 1));
+  const int a = std::min(int(x), places - 2);
+  const float t = x - a;
+  constexpr float half_pi = std::numbers::pi_v<float> / 2.f;
+  float wa = t == 1.f ? 0.f : std::cos(t * half_pi);
+  float wb = t == 1.f ? 1.f : std::sin(t * half_pi);
   // Past 1, towards the loudspeaker alone, which is a or a + 1
-  if(const float one = sp - 1.f; one > 0.f)
+  if(const float one = spread - 1.f; one > 0.f)
   {
     wa = (1.f - one) * wa + one * float(speaker == a);
     wb = (1.f - one) * wb + one * float(speaker == a + 1);
   }
-  const float pair = std::min(sp, 1.f);
-  pan.all = 1.f - pair;
-  pan.a = a;
-  pan.at_a = pair * wa;
-  pan.at_b = pair * wb;
+  const float pair = std::min(spread, 1.f);
+  return {1.f - pair, a, pair * wa, pair * wb};
 }
 
 void Granola::sanitize_inputs() noexcept

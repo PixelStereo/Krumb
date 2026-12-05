@@ -95,6 +95,7 @@ public:
     int count{};
   };
   HeadMotionFrame headMotions() const;
+  Granola::Granola::OutputRoute outputRoute() const;
   bool scanning() const noexcept { return m_scanning.load(std::memory_order_relaxed); }
   double scanAt() const noexcept { return m_scan.load(std::memory_order_relaxed) / 65535.; }
   int currentFile() const noexcept { return m_current.load(std::memory_order_relaxed); } // in the folder, -1: the file
@@ -143,6 +144,7 @@ private:
   std::array<std::atomic<uint16_t>, heads> m_head_pos{}, m_head_amp{};
   mutable std::mutex m_visual_lock;
   HeadMotionFrame m_visual_frame;
+  Granola::Granola::OutputRoute m_output_route;
   std::atomic<int> m_head_count{0}, m_current{-1};
   std::atomic<bool> m_scanning{false};
   std::atomic<uint16_t> m_scan{0};

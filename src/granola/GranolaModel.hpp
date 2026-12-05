@@ -584,14 +584,14 @@ public:
     {
       halp_meta(
           description,
-          "Which output each grain is at: any at random, each in turn, or the one of "
-          "the file it reads.")
+          "Where grains are placed: at random, in turn, by file, or at the manual position.")
       static clang_buggy_consteval auto name() { return "Channel Mode"; }
       enum enum_type
       {
         Random,
         Circular,
-        PerFile
+        PerFile,
+        Manual
       } value = Random;
       enum widget
       {
@@ -599,8 +599,8 @@ public:
       };
       struct range
       {
-        std::pair<std::string_view, enum_type> values[3]{
-            {"Random", Random}, {"Circular", Circular}, {"Per file", PerFile}};
+        std::pair<std::string_view, enum_type> values[4]{
+            {"Random", Random}, {"Circular", Circular}, {"Per file", PerFile}, {"Manual", Manual}};
         enum_type init = Random;
       };
       operator enum_type&() noexcept { return value; }
@@ -611,6 +611,10 @@ public:
         return *this;
       }
     } channel_mode;
+    struct : halp::hslider_f32<"Output position", halp::range{0., 1., 0.5}>
+    {
+      halp_meta(description, "In Manual mode, from the first output to the last.")
+    } output_position;
     // With Quantize, how many grains Continuous and each held note play on
     // the grid, and where. Skip: one a point at most, a grain every
     // round(interval / step) points, one at least, the interval being the
@@ -666,7 +670,7 @@ public:
   void for_each_numeric_input(Fn&& f) noexcept
   {
     f(inputs.pos); f(inputs.pos_j); f(inputs.scan); f(inputs.dur); f(inputs.dur_j);
-    f(inputs.spread); f(inputs.rate); f(inputs.rate_j); f(inputs.density); f(inputs.dens_j);
+    f(inputs.spread); f(inputs.output_position); f(inputs.rate); f(inputs.rate_j); f(inputs.density); f(inputs.dens_j);
     f(inputs.reverse_chance); f(inputs.gain); f(inputs.gain_j); f(inputs.win_coefs);
     f(inputs.src_channels); f(inputs.channel_offset); f(inputs.num_voices); f(inputs.velocity);
     f(inputs.sample_start); f(inputs.sample_end); f(inputs.out_channels); f(inputs.low_note);
@@ -817,6 +821,15 @@ public:
   //! Where \p g is among \p places outputs, as Channel Mode and Spread say,
   //! for a grain reading the file of index \p file of the folder
   void spread_grain(Grain& g, int places, int file) noexcept;
+  //! Position is a zero-based channel coordinate, with fractions between outputs.
+  static Grain::Pan output_pan(float spread, int places, float position, int speaker) noexcept;
+  struct OutputRoute
+  {
+    Grain::Pan pan;
+    int channels{}, mode{};
+    float spread{};
+  } last_output_route;
+  int output_limit{max_outputs};
   // Channel Mode Circular: the output of the next grain
   int channel_turn{};
   // The outputs asked for last: a host that did not give them in the tick

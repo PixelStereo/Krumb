@@ -116,6 +116,7 @@ Host::Host()
           m_visual_frame.grains[i] = {h->id[i], h->path[i], h->firstFrame[i],
                                       h->progress[i], h->seconds[i]};
         m_visual_frame.count = n;
+        m_output_route = g->last_output_route;
       }
       m_head_count.store(n, std::memory_order_relaxed);
       m_scanning.store(h->scanning, std::memory_order_relaxed);
@@ -131,6 +132,12 @@ Host::HeadMotionFrame Host::headMotions() const
 {
   std::lock_guard lock{m_visual_lock};
   return m_visual_frame;
+}
+
+Granola::Granola::OutputRoute Host::outputRoute() const
+{
+  std::lock_guard lock{m_visual_lock};
+  return m_output_route;
 }
 
 Host::~Host()
@@ -170,6 +177,11 @@ bool Host::configure(double rate, int outputCapacity, int deviceChannels)
   applyParams();
   g->inputs.num_voices.update(*g);
   g->prepare({.rate = rate, .frames = block});
+  g->last_output_route = {};
+  {
+    std::lock_guard lock{m_visual_lock};
+    m_output_route = {};
+  }
   takeLibrary();
   return true;
 }
@@ -305,6 +317,7 @@ void Host::applyParams() noexcept
   in.spread.value = v(Spread);
   choice(ChannelMode, in.channel_mode);
   in.out_channels.value = int(v(OutChannels));
+  in.output_position.value = v(OutputPosition);
 
   choice(WinMode, in.window_mode);
   in.win_coefs.value = {v(WinX), v(WinY)};
@@ -325,6 +338,7 @@ void Host::applyParams() noexcept
 
 void Host::render(float* out, int frames, int channels) noexcept
 {
+  g->output_limit = std::clamp(channels, 1, int(Granola::Granola::max_outputs));
   std::fill(out, out + std::size_t(frames) * channels, 0.f);
   int done = 0;
   while(done < frames)
