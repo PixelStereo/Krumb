@@ -2382,13 +2382,11 @@ QWidget* MainWindow::buildMidiPanel()
   auto* v = new QVBoxLayout(page);
   v->setContentsMargins(8, 8, 8, 8);
   v->setSpacing(6);
-  v->setAlignment(Qt::AlignTop);
   m_map_hint = new QLabel(tr("Click MIDI learn, then a control or its Spread value. Move a MIDI controller to map it."));
   m_map_hint->setObjectName("caption");
   m_map_hint->setWordWrap(true);
   v->addWidget(m_map_hint);
   m_map_list = new QListWidget;
-  m_map_list->setFixedHeight(96);
   v->addWidget(m_map_list);
   m_map_remove = new QPushButton(tr("Remove mapping"));
   m_map_remove->setEnabled(false);
@@ -2401,8 +2399,7 @@ QWidget* MainWindow::buildMidiPanel()
   auto* filterPanel = new QWidget;
   auto* filterLayout = new QVBoxLayout(filterPanel);
   filterLayout->setContentsMargins(0, 0, 0, 0);
-  filterLayout->addWidget(m_filters);
-  filterLayout->addStretch();
+  filterLayout->addWidget(m_filters, 0, Qt::AlignTop);
   m_map_scroll->setWidget(filterPanel);
   v->addWidget(m_map_scroll, 1);
   connect(m_map.get(), &MidiMap::changed, this, &MainWindow::refreshMidiList);
@@ -2455,6 +2452,9 @@ void MainWindow::refreshMidiList()
     if(it.id == m_map_selected)
       select = m_map_list->count() - 1;
   }
+  const int rowHeight = std::max(m_map_list->sizeHintForRow(0), m_map_list->fontMetrics().height() + 6);
+  const int listHeight = std::max(1, m_map_list->count()) * rowHeight + 2 * m_map_list->frameWidth();
+  m_map_list->setFixedHeight(std::min(96, listHeight));
   m_map_list->setCurrentRow(select);
   m_map_remove->setEnabled(select >= 0);
   m_map_selected = select >= 0 ? m_map_selected : 0;
