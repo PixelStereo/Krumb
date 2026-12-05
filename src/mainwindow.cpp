@@ -171,66 +171,6 @@ QJsonObject snapshotState(const std::string& value)
   return args.isEmpty() ? QJsonObject{} : QJsonDocument::fromJson(args.at(0).toString().toUtf8()).object();
 }
 
-void expandLegacyPreset(pxs::core::tree::Preset& preset, const char* path, const char* prefix, bool effects)
-{
-  const auto entry = preset.values.find(path);
-  if(entry == preset.values.end())
-    return;
-  auto state = snapshotState(entry->second);
-  if(state.isEmpty())
-    return;
-  if(effects)
-    state = FxPanel::withEffectIds(state);
-  entry->second = pxs::convert::toJsonText(QJsonArray{QString::fromUtf8(QJsonDocument(state).toJson(QJsonDocument::Compact))});
-  visitFields(state, {}, [&](const QStringList& route, const QJsonValue& value) {
-    if(effects && route.last() == "kind")
-      return;
-    const auto address = fieldAddress(prefix, route);
-    if(preset.values.try_emplace(address, pxs::convert::toJsonText(QJsonArray{value})).second)
-    {
-      preset.times[address] = preset.timeAt(path);
-      preset.delays[address] = preset.delayAt(path);
-      preset.curves[address] = preset.curveAt(path);
-    }
-  });
-}
-
-pxs::core::tree::Preset migratePreset(pxs::core::tree::Preset preset, bool expandSnapshots)
-{
-  const auto address = [](const std::string& path) {
-    if(path == "/krumb")
-      return std::string("/");
-    return path.starts_with("/krumb/") ? path.substr(6) : path;
-  };
-  const auto migrate = [&](auto& entries) {
-    for(auto it = entries.begin(); it != entries.end();)
-    {
-      const auto target = address(it->first);
-      if(target == it->first)
-        ++it;
-      else
-      {
-        auto node = entries.extract(it++);
-        node.key() = target;
-        entries.insert(std::move(node));
-      }
-    }
-  };
-  preset.scope = address(preset.scope);
-  migrate(preset.values);
-  migrate(preset.times);
-  migrate(preset.delays);
-  migrate(preset.curves);
-  for(auto& action : preset.actions)
-    action.address = address(action.address);
-  if(expandSnapshots)
-  {
-    expandLegacyPreset(preset, "/mapping/state", "/mapping/parameters", false);
-    expandLegacyPreset(preset, "/effects/chain", "/effects/parameters", true);
-  }
-  return preset;
-}
-
 bool isDeviation(P id)
 {
   return std::any_of(std::begin(defs), std::end(defs), [id](const Def& d) { return deviationOf(d.id) == id; });
@@ -1238,7 +1178,7 @@ bool MainWindow::recallPreset(int index)
         restored = replaceField(restored, route, current);
     });
     if(!hasFields)
-      continue; // Old presets still recall their original snapshot with the library's timing.
+      continue; // A scope can capture a snapshot with its timing and omit the individual fields.
     const auto* node = m_tree.find(path);
     if(node && !node->locked && restored.toObject() != live)
     {
@@ -2320,7 +2260,6 @@ bool MainWindow::saveProject(bool ask, bool collect)
   for(const auto& p : m_presets->presets())
     presets.append(QJsonDocument::fromJson(QByteArray::fromStdString(p.toJson())).object());
   o["presets"] = presets;
-  o["parameter_presets"] = true;
 
   // All of project.json or the one there before, never half of it
   QSaveFile f(root.filePath("project.json"));
@@ -2378,9 +2317,8 @@ void MainWindow::readProject(const QString& dir)
 
   std::vector<pxs::core::tree::Preset> presets;
   for(const auto& v : o["presets"].toArray())
-    presets.push_back(migratePreset(pxs::core::tree::Preset::fromJson(
-        QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact).toStdString()),
-        !o["parameter_presets"].toBool()));
+    presets.push_back(pxs::core::tree::Preset::fromJson(
+        QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact).toStdString()));
   m_preset_playback.clear();
   m_presets->setPresets(presets);
 
