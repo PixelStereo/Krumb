@@ -66,6 +66,7 @@ private:
   enum class From { Panel, Osc, Project, Mapping };
   void build();
   std::vector<std::pair<QString, QString>> scopes() const override;
+  QString presetValueLabel(const std::string& path, const std::string& value) const override;
   void declare();
   void syncParameterTree();
   void queueParameterSync();

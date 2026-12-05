@@ -1054,6 +1054,27 @@ std::vector<std::pair<QString, QString>> MainWindow::scopes() const
   return result;
 }
 
+QString MainWindow::presetValueLabel(const std::string& path, const std::string& value) const
+{
+  if(path == "/effects/chain")
+  {
+    const auto state = snapshotState(value);
+    const auto count = state.value("effects").toArray().size();
+    if(count == 0)
+      return tr("No effects");
+    const auto summary = count == 1 ? tr("1 effect") : tr("%1 effects").arg(count);
+    return state.value("enabled").toBool(true) ? summary : tr("%1 · Bypassed").arg(summary);
+  }
+  if(path == "/mapping/state")
+  {
+    const auto count = snapshotState(value).value("interactions").toArray().size();
+    if(count == 0)
+      return tr("No MIDI mappings");
+    return count == 1 ? tr("1 MIDI mapping") : tr("%1 MIDI mappings").arg(count);
+  }
+  return {};
+}
+
 void MainWindow::queueParameterSync()
 {
   if(m_parameter_sync_pending)
