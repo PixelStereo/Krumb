@@ -18,12 +18,12 @@ index ee06355..1eaeecc 100644
  #include <QTimer>
 +#include <QToolButton>
  #include <QVBoxLayout>
-
+ 
  #include <algorithm>
 @@ -49,6 +50,20 @@ public:
          update();
      }
-
+ 
 +    void refresh(const EffectEditor& editor)
 +    {
 +        bool changed = editor.maximumHz != m_editor.maximumHz;
@@ -44,7 +44,7 @@ index ee06355..1eaeecc 100644
 @@ -162,25 +177,33 @@ private:
  };
  }
-
+ 
 +struct EffectsView::Card : QWidget
 +{
 +    QString id;
@@ -82,7 +82,7 @@ index ee06355..1eaeecc 100644
 -    });
 -    layout->addWidget(m_list);
 +    header->addWidget(m_enabled, 1);
-
+ 
 -    auto* actions = new QHBoxLayout;
      auto* add = new QPushButton(tr("Add effect…"));
      auto* menu = new QMenu(add);
@@ -131,7 +131,7 @@ index ee06355..1eaeecc 100644
 +    meterTimer->start(33);
      refresh();
  }
-
+ 
 -void EffectsView::move(int delta)
 +void EffectsView::refresh(int selected)
  {
@@ -185,7 +185,7 @@ index ee06355..1eaeecc 100644
 +        QTimer::singleShot(0, card, [this, card] { m_scroll->ensureWidgetVisible(card->fold); });
      }
  }
-
+ 
 -void EffectsView::refresh(int selected)
 +void EffectsView::addCard(int row, const EffectEditor& editor)
  {
@@ -310,7 +310,7 @@ index ee06355..1eaeecc 100644
 +    m_cards.push_back(card);
 +    card->show();
  }
-
+ 
 -void EffectsView::showEditor()
 +void EffectsView::showCard(int row)
  {
@@ -400,13 +400,13 @@ index 7f58645..802f79b 100644
 +++ b/src/effectsview/pxs/EffectsView.h
 @@ -6,9 +6,8 @@
  #include <vector>
-
+ 
  class QCheckBox;
 -class QListWidget;
 -class QPushButton;
  class QScrollArea;
 +class QVBoxLayout;
-
+ 
  namespace pxs
  {
 @@ -33,6 +32,8 @@ struct EffectEditor
@@ -416,11 +416,11 @@ index 7f58645..802f79b 100644
 +    QString id;
 +    std::function<float()> takeOutputPeak;
  };
-
+ 
  class EffectsHost
 @@ -58,14 +59,15 @@ public:
      void refresh(int selected = -1);
-
+ 
  private:
 -    void showEditor();
 -    void move(int delta);

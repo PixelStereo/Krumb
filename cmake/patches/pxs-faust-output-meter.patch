@@ -8,7 +8,7 @@ index c78a011..9a7bc09 100644
    void setEnabled(bool enabled) { m_enabled.store(enabled, std::memory_order_relaxed); }
 +  // Peak after the wet/dry mix, including the dry signal while bypassed.
 +  float takeOutputPeak() { return m_output_peak.exchange(0.f, std::memory_order_relaxed); }
-
+ 
  private:
    friend class Chain;
 @@ -57,6 +59,7 @@ private:
@@ -24,7 +24,7 @@ index 2b8cb8e..0ad1a5f 100644
 --- a/src/Effects.cpp
 +++ b/src/Effects.cpp
 @@ -141,6 +141,7 @@ std::shared_ptr<Effect> Effect::create(std::string_view key, int sampleRate, int
-
+ 
  void Effect::prepare(int sampleRate, int channels)
  {
 +  m_output_peak.store(0.f, std::memory_order_relaxed);
@@ -36,7 +36,7 @@ index 2b8cb8e..0ad1a5f 100644
    float* output[] = {outLeft, outRight};
    const float goal = chainEnabled && enabled() ? wet() : 0.f;
 +  float peak = 0.f;
-
+ 
    for(std::size_t lane = 0; lane < m_pairs.size() && lane * 2 < std::size_t(channels); ++lane)
    {
 @@ -303,12 +305,20 @@ void Effect::process(float* audio, int frames, int channels, bool chainEnabled)
@@ -58,7 +58,7 @@ index 2b8cb8e..0ad1a5f 100644
 +  {
 +  }
  }
-
+ 
  void Chain::replace(List effects)
 diff --git a/tests/effects_test.cpp b/tests/effects_test.cpp
 index 59de2a1..00ac9d8 100644
@@ -68,7 +68,7 @@ index 59de2a1..00ac9d8 100644
  #include <pxs/faust/Effects.h>
 +#include <algorithm>
  #include <cmath>
-
+ 
  using namespace pxs::faust;
 @@ -18,6 +19,11 @@ int main()
          chain.process(audio, 2, 3);

@@ -10,13 +10,9 @@ function(krumb_patch_effects dependency patch_name)
     configure_file("${PROJECT_SOURCE_DIR}/third_party/${dependency}/${source}"
                    "${destination}/${source}" COPYONLY)
   endforeach()
-  # Git for Windows can check out a patch with CRLF line endings.
-  file(READ "${patch}" patch_content)
-  string(REPLACE "\r\n" "\n" patch_content "${patch_content}")
-  file(WRITE "${destination}/${patch_name}" "${patch_content}")
   execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${KRUMB_PATCHED_EFFECTS}"
-            "${GIT_EXECUTABLE}" apply --ignore-space-change --whitespace=error "${patch_name}"
+            "${GIT_EXECUTABLE}" apply --ignore-space-change --whitespace=error "${patch}"
     WORKING_DIRECTORY "${destination}"
     RESULT_VARIABLE result
     ERROR_VARIABLE error)

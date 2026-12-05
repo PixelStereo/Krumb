@@ -1,0 +1,2 @@
+# Unified patches require the space on blank context lines and LF on disk.
+cmake/patches/*.patch text eol=lf whitespace=-blank-at-eol
