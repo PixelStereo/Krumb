@@ -133,6 +133,12 @@ Host::HeadMotionFrame Host::headMotions() const
   return m_visual_frame;
 }
 
+Granola::Granola::OutputRoute Host::outputRoute() const
+{
+  std::lock_guard lock{m_visual_lock};
+  return m_output_route;
+}
+
 Host::~Host()
 {
   // Release grain pins while the sound libraries still exist.
@@ -170,6 +176,11 @@ bool Host::configure(double rate, int outputCapacity, int deviceChannels)
   applyParams();
   g->inputs.num_voices.update(*g);
   g->prepare({.rate = rate, .frames = block});
+  g->last_output_route = {};
+  {
+    std::lock_guard lock{m_visual_lock};
+    m_output_route = {};
+  }
   takeLibrary();
   return true;
 }
@@ -305,6 +316,7 @@ void Host::applyParams() noexcept
   in.spread.value = v(Spread);
   choice(ChannelMode, in.channel_mode);
   in.out_channels.value = int(v(OutChannels));
+  in.output_position.value = v(OutputPosition);
 
   choice(WinMode, in.window_mode);
   in.win_coefs.value = {v(WinX), v(WinY)};
@@ -325,6 +337,7 @@ void Host::applyParams() noexcept
 
 void Host::render(float* out, int frames, int channels) noexcept
 {
+  g->output_limit = std::clamp(channels, 1, int(Granola::Granola::max_outputs));
   std::fill(out, out + std::size_t(frames) * channels, 0.f);
   int done = 0;
   while(done < frames)
@@ -366,6 +379,10 @@ void Host::render(float* out, int frames, int channels) noexcept
     for(int c = 0; c < outs && c < int(m_out.size()); c++)
       std::fill_n(m_out[c].data(), n, 0.);
     (*g)(t);
+    // Routing also follows grains reading a different file from the waveform.
+    if(g->last_output_route != m_output_route)
+      if(std::unique_lock lock{m_visual_lock, std::try_to_lock}; lock)
+        m_output_route = g->last_output_route;
 
     const int made = std::min<int>(g->outputs.audio.channels, int(m_out.size()));
     float* o = out + std::size_t(done) * channels;

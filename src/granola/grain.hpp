@@ -102,6 +102,15 @@ public:
     float all{1.f};
     int a{-1};
     float at_a{}, at_b{};
+    bool operator==(const Pan&) const = default;
+    float weight(int channel) const noexcept
+    {
+      if(a >= 0 && channel == a)
+        return all + at_a;
+      if(a >= 0 && channel == a + 1)
+        return all + at_b;
+      return all;
+    }
     //! Whether some of the grain is in an output from \p outs on
     bool past(int outs) const noexcept
     {

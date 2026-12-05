@@ -103,6 +103,7 @@ private:
   void setLibrary(std::shared_ptr<Library> lib);
   void showSound();
   void showPeak();
+  void showOutputRouting(std::span<const float> peaks, unsigned ticks = 1);
   void updateEnabled();
   void reloadSounds();
 
@@ -171,6 +172,8 @@ private:
   std::array<QWidget*, Count> m_widget{}; // what draws each control, and its caption
   std::array<QWidget*, Count> m_caption{};
   LevelMeter* m_meter{};
+  OutputRoutingView* m_output_routing{};
+  QLabel* m_output_routing_label{};
   KeyboardStrip* m_keys{};
   QLabel* m_voices{};
   QToolButton* m_preset_button{};

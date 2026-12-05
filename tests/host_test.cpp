@@ -41,9 +41,20 @@ static double run(Host& h, int ch, int blocks, double* peak = nullptr)
 
 #define CHECK(c, msg) do { if(!(c)) { std::printf("FAIL: %s\n", msg); return 1; } } while(0)
 
+static void stableGrains(Host& host)
+{
+  host.set(Density, 1);
+  host.set(DensityDev, 0);
+  host.set(PositionDev, 0);
+  host.set(DurationDev, 0);
+  host.set(Reverse, 0);
+  host.set(GainDev, 0);
+}
+
 int main()
 {
   Host h;
+  stableGrains(h);
   h.configure(48000);
   auto lib = std::make_shared<Library>();
   lib->file = sine(2);
@@ -68,6 +79,51 @@ int main()
   CHECK(run(h, 6, 100) > 1., "no sound on 6 outputs");
   CHECK(h.outputs() == 6, "outputs not asked for");
 
+  {
+    Host routed;
+    stableGrains(routed);
+    routed.configure(48000, 4, 4);
+    routed.setLibrary(lib);
+    routed.set(Continuous, 0);
+    routed.set(OutChannels, 8);
+    routed.set(ChannelMode, ManualOutput);
+    routed.set(OutputPosition, 0.5);
+    routed.set(Spread, 1);
+    run(routed, 4, 2);
+    routed.trigger();
+    CHECK(run(routed, 4, 25) > 0.1, "no sound from manually placed grain");
+    const auto middle = routed.outputRoute();
+    CHECK(middle.channels == 4 && middle.mode == ManualOutput, "manual routing must use the available outputs");
+    CHECK(middle.pan.weight(0) == 0.f && middle.pan.weight(3) == 0.f
+          && std::abs(middle.pan.weight(1) - std::sqrt(0.5f)) < 1e-5f
+          && std::abs(middle.pan.weight(2) - std::sqrt(0.5f)) < 1e-5f, "manual midpoint must use equal-power panning");
+    CHECK(routed.takeOutputPeak(0) == 0.f && routed.takeOutputPeak(3) == 0.f
+          && routed.takeOutputPeak(1) > 0.f && routed.takeOutputPeak(2) > 0.f, "rendered channels must match the route");
+
+    routed.set(OutputPosition, 1);
+    routed.set(Spread, 2);
+    routed.trigger();
+    run(routed, 4, 25);
+    const auto last = routed.outputRoute();
+    CHECK(last.pan.weight(3) == 1.f && last.pan.weight(2) == 0.f, "full spread must target the chosen output");
+
+    auto folder = std::make_shared<Library>();
+    folder->folder = {sine(1), sine(2)};
+    folder->folder[0]->name = "a.wav";
+    folder->folder[1]->name = "b.wav";
+    routed.setLibrary(folder);
+    routed.set(Source, FolderSource);
+    routed.set(SoundOrder, 3); // Alphabetical
+    routed.set(ChannelMode, PerFileOutput);
+    routed.trigger();
+    run(routed, 4, 25);
+    CHECK(routed.outputRoute().pan.weight(0) == 1.f, "the first file must route to the first output");
+    routed.trigger();
+    run(routed, 4, 25);
+    CHECK(routed.currentFile() == 0 && routed.outputRoute().pan.weight(1) == 1.f,
+          "output routing must follow grains from files other than the displayed waveform");
+  }
+
   h.set(Quantize, 4); // 1/8
   h.set(QuantizeMode, 1);
   CHECK(run(h, 2, 200) > 0.1, "no sound with Quantize");
@@ -87,6 +143,7 @@ int main()
 
   {
     Host meters;
+    stableGrains(meters);
     auto sources = std::make_shared<Library>();
     sources->whiteNoise = makeNoise(false, 48000);
     sources->pinkNoise = makeNoise(true, 48000);
@@ -117,6 +174,7 @@ int main()
           "an overwritten slot was returned as old audio");
 
     Host input;
+    stableGrains(input);
     auto sources = std::make_shared<Library>();
     sources->live = std::make_shared<Granola::LiveAudio>(44100, 1, 44100);
     for(uint64_t frame = 0; frame < 22050; ++frame)
@@ -218,6 +276,7 @@ int main()
   // heads are seen at stay within where the model says grains start and end
   {
     Host s;
+    stableGrains(s);
     s.configure(48000);
     auto sl = std::make_shared<Library>();
     sl->file = sine(1);

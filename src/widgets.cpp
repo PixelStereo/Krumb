@@ -13,6 +13,7 @@
 #include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -177,6 +178,110 @@ void ChoiceField::keyPressEvent(QKeyEvent* e)
 }
 
 // ---------------------------------------------------------------- LevelMeter
+OutputRoutingView::OutputRoutingView(QWidget* parent) : QSlider(Qt::Horizontal, parent)
+{
+  setRange(0, 10000);
+  setSingleStep(100);
+  setPageStep(1000);
+  setFixedHeight(35);
+  setAccessibleName(tr("Output position"));
+  setToolTip(tr("Filled bars show the grain's route. White lines show measured output peaks. "
+                "In Manual mode, click or drag to place new grains among the outputs."));
+}
+
+void OutputRoutingView::setPosition(double position)
+{
+  const QSignalBlocker blocker(this);
+  setValue(int(std::lround(position * maximum())));
+}
+
+void OutputRoutingView::setRouting(int channels, int routedChannels, Granola::Grain::Pan pan,
+                                  std::span<const float> peaks, unsigned ticks, bool manual, bool editable)
+{
+  m_channels = std::clamp(channels, 1, Host::meteredOutputs);
+  m_routed_channels = std::clamp(routedChannels, 1, m_channels);
+  m_pan = pan;
+  m_manual = manual;
+  m_editable = editable && m_routed_channels > 1;
+  setMinimumWidth(m_channels * 21);
+  setFocusPolicy(m_editable ? Qt::StrongFocus : Qt::NoFocus);
+  setCursor(m_editable ? Qt::PointingHandCursor : Qt::ArrowCursor);
+  const float decay = std::pow(0.90f, float(ticks));
+  for(int channel = 0; channel < Host::meteredOutputs; ++channel)
+    m_peaks[channel] = channel < int(peaks.size()) ? std::max(peaks[channel], m_peaks[channel] * decay) : 0.f;
+  update();
+}
+
+void OutputRoutingView::paintEvent(QPaintEvent*)
+{
+  QPainter p(this);
+  const auto pal = pxs::current();
+  const double cell = double(width()) / m_channels;
+  for(int channel = 0; channel < m_channels; ++channel)
+  {
+    const QRectF slot(cell * channel + 2., 7., cell - 4., 15.);
+    p.fillRect(slot, pal.dark);
+    if(channel < m_routed_channels)
+    {
+      const auto weight = std::clamp(m_pan.weight(channel), 0.f, 1.f);
+      const double fill = slot.height() * weight;
+      p.fillRect(QRectF(slot.left(), slot.bottom() - fill, slot.width(), fill), pal.link);
+    }
+    if(m_peaks[channel] > 0.001f)
+    {
+      const double level = std::clamp(1. + std::log10(double(m_peaks[channel])) / 3., 0., 1.);
+      const double y = slot.bottom() - level * slot.height();
+      p.setPen(m_peaks[channel] > 1.f ? pal.bad : pal.text);
+      p.drawLine(QPointF(slot.left(), y), QPointF(slot.right(), y));
+    }
+    p.setPen(pal.muted);
+    p.drawText(QRectF(cell * channel, 22., cell, 13.), Qt::AlignCenter, QString::number(channel + 1));
+  }
+  if(m_manual)
+  {
+    const double x = cell * (0.5 + position() * (m_routed_channels - 1));
+    p.setPen(QPen(pal.secondaryAccent, 2));
+    p.drawLine(QPointF(x, 1.), QPointF(x, 7.));
+  }
+  if(hasFocus())
+  {
+    p.setPen(pal.link);
+    p.drawRect(rect().adjusted(0, 0, -1, -1));
+  }
+}
+
+void OutputRoutingView::pick(double x)
+{
+  const double channel = x * m_channels / width() - 0.5;
+  setValue(int(std::lround(std::clamp(channel / (m_routed_channels - 1), 0., 1.) * maximum())));
+}
+
+void OutputRoutingView::mousePressEvent(QMouseEvent* event)
+{
+  if(m_editable && event->button() == Qt::LeftButton)
+  {
+    setFocus(Qt::MouseFocusReason);
+    pick(event->position().x());
+    event->accept();
+  }
+  else
+    event->ignore();
+}
+
+void OutputRoutingView::mouseMoveEvent(QMouseEvent* event)
+{
+  if(m_editable && (event->buttons() & Qt::LeftButton))
+    pick(event->position().x());
+}
+
+void OutputRoutingView::keyPressEvent(QKeyEvent* event)
+{
+  if(m_editable)
+    QSlider::keyPressEvent(event);
+  else
+    event->ignore();
+}
+
 LevelMeter::LevelMeter(QWidget* parent) : QWidget{parent}
 {
   setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);

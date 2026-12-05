@@ -53,6 +53,8 @@
 #include <QPointer>
 #endif
 #include <QSaveFile>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QScreen>
 #include <QSpinBox>
@@ -368,12 +370,16 @@ public:
     if(withSpread)
     {
       m_spreadField = fields.last();
-      m_spreadField->setFixedWidth(88);
       auto* spin = m_spreadField->findChild<QDoubleSpinBox*>();
-      spin->setPrefix(tr("Spread "));
+      const auto label = d.id == app::Gain ? tr("Gain deviation") : tr("Spread");
+      spin->setPrefix((d.id == app::Gain ? tr("Deviation") : label) + QLatin1Char(' '));
       spin->setObjectName("spreadValue");
-      spin->setAccessibleName(tr("Spread"));
+      spin->setAccessibleName(label);
+      const auto longest = spin->prefix() + QString::number(spin->maximum()) + spin->suffix();
+      m_spreadField->setFixedWidth(std::max(88, spin->fontMetrics().horizontalAdvance(longest) + 16));
     }
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    setMinimumHeight(sizeHint().height());
   }
 
   bool isSpreadField(const QWidget* widget) const
@@ -747,7 +753,7 @@ void MainWindow::build()
     int n = 0, frow = 0, tcol = 0;
     for(const Def& d : defs)
     {
-      if(QString(d.section) != name || (d.id == WinX || d.id == WinY) || isDeviation(d.id))
+      if(QString(d.section) != name || d.id == WinX || d.id == WinY || d.id == OutputPosition || isDeviation(d.id))
         continue;
       if(d.kind == Kind::Float || d.kind == Kind::Int)
       {
@@ -806,6 +812,27 @@ void MainWindow::build()
       }
       col->addLayout(windowValues);
     }
+    else if(QString(name) == "Output")
+    {
+      m_output_routing_label = new QLabel(tr("Routing preview"));
+      m_output_routing_label->setObjectName("caption");
+      col->addWidget(m_output_routing_label);
+
+      auto* scroll = new QScrollArea;
+      scroll->setFrameShape(QFrame::NoFrame);
+      scroll->setWidgetResizable(true);
+      scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+      scroll->setFixedHeight(35 + scroll->horizontalScrollBar()->sizeHint().height());
+      m_output_routing = new OutputRoutingView;
+      scroll->setWidget(m_output_routing);
+      col->addWidget(scroll);
+      col->addStretch(1);
+      m_widget[OutputPosition] = m_output_routing;
+      m_refresh[OutputPosition] = [this](double v) { m_output_routing->setPosition(v); };
+      connect(m_output_routing, &QSlider::valueChanged, this, [this] {
+        set(OutputPosition, m_output_routing->position(), From::Panel);
+      });
+    }
     else
       col->addStretch(1);
     // Where each card sits: Pitch over Output share a column
@@ -824,6 +851,7 @@ void MainWindow::build()
   cards->setColumnStretch(1, 3);
   cards->setColumnStretch(2, 3);
   cards->setColumnStretch(3, 2);
+  cards->setRowStretch(1, 1);
 
   m_status = new QLabel;
   m_osc_status = new QLabel;
@@ -909,6 +937,19 @@ void MainWindow::build()
     m_computer_keyboard = enabled;
     QSettings().setValue("midi/computerKeyboard", enabled);
   });
+
+#ifdef Q_OS_MACOS
+  // The native menu bar moves AboutRole into the application menu above Settings.
+  auto* aboutMenu = menuBar()->isNativeMenuBar() ? audio : menuBar()->addMenu(tr("Help"));
+#else
+  auto* aboutMenu = menuBar()->addMenu(tr("Help"));
+#endif
+  const auto aboutTitle = tr("About Krumb");
+  auto* about = aboutMenu->addAction(aboutTitle, this, [this, aboutTitle] {
+    QMessageBox::about(this, aboutTitle, tr("Krumb %1\n%2").arg(
+        QApplication::applicationVersion(), QApplication::organizationName()));
+  });
+  about->setMenuRole(QAction::AboutRole);
 
   new QShortcut(Qt::Key_Space, this, [this] {
     set(Continuous, value(Continuous) > 0.5 ? 0. : 1., From::Panel);
@@ -1434,6 +1475,8 @@ void MainWindow::syncRemote()
       m_meter->setLevels(m_remote.outputPeaks(), 5);
     else
       m_meter->setLevels(std::span<const float>{});
+    showOutputRouting(m_remote.online() ? std::span<const float>(m_remote.outputPeaks())
+                                        : std::span<const float>{}, 5);
     m_status->setText(m_remote.online() ? tr("Bela remote") : tr("Bela remote · waiting for connection"));
     if(m_files->count() != m_remote.folderSize())
       refreshSoundList();
@@ -1472,7 +1515,7 @@ void MainWindow::updateEnabled()
       m_caption[p]->setEnabled(enabled);
   };
   for(const auto& def : defs)
-    if(!isDeviation(def.id))
+    if(!isDeviation(def.id) && def.id != OutputPosition)
       on(def.id, true);
   m_window->setEnabled(!m_remote.active() || m_remote.online());
   const bool folder = int(v(Source)) == FolderSource;
@@ -1505,8 +1548,37 @@ void MainWindow::updateEnabled()
 
 void MainWindow::showPeak()
 {
-  const int channels = m_audio->channels();
-  m_meter->setLevels(m_host, channels > 0 ? channels : m_audio_settings.channels);
+  const int channels = std::clamp(m_audio->channels() > 0 ? m_audio->channels() : m_audio_settings.channels,
+                                  1, Host::meteredOutputs);
+  std::array<float, Host::meteredOutputs> peaks;
+  for(int channel = 0; channel < Host::meteredOutputs; ++channel)
+    peaks[channel] = m_host.takeOutputPeak(channel);
+  const auto visible = std::span(peaks).first(channels);
+  m_meter->setLevels(visible);
+  showOutputRouting(visible);
+}
+
+void MainWindow::showOutputRouting(std::span<const float> peaks, unsigned ticks)
+{
+  const bool remote = m_remote.active();
+  const int requested = int(value(OutChannels));
+  const int outputs = peaks.empty() ? std::max(requested, 1) : int(peaks.size());
+  const int channels = std::clamp(remote ? requested : m_host.outputs(), 1, outputs);
+  const int mode = int(value(ChannelMode));
+  const float spread = float(value(Spread));
+  const bool manual = mode == ManualOutput;
+  const auto last = remote ? Granola::Granola::OutputRoute{} : m_host.outputRoute();
+  const bool useLast = !manual && last.channels == channels && last.mode == mode && last.spread == spread;
+  const float manualPosition = float(value(OutputPosition));
+  const float position = manual ? manualPosition * float(channels - 1)
+                               : mode == RandomOutput ? 0.5f * float(channels - 1)
+                               : mode == PerFileOutput ? float(int(value(FolderIndex)) % channels) : 0.f;
+  const auto pan = useLast ? last.pan : Granola::Granola::output_pan(spread, channels, position, int(std::round(position)));
+  m_output_routing_label->setText(manual ? tr("New grain routing")
+                                        : useLast ? tr("Last grain routing") : tr("Routing preview"));
+  m_output_routing->setPosition(manualPosition);
+  m_output_routing->setRouting(outputs, channels, pan, peaks, ticks, manual,
+                              manual && (!remote || m_remote.writable(OutputPosition)));
 }
 
 void MainWindow::startAudio()
@@ -2386,7 +2458,7 @@ QWidget* MainWindow::buildMidiPanel()
   auto* v = new QVBoxLayout(page);
   v->setContentsMargins(8, 8, 8, 8);
   v->setSpacing(6);
-  m_map_hint = new QLabel(tr("Click MIDI learn, then a control or its Spread value. Move a MIDI controller to map it."));
+  m_map_hint = new QLabel(tr("Click MIDI learn, then the control or value to map. Move a MIDI controller to assign it."));
   m_map_hint->setObjectName("caption");
   m_map_hint->setWordWrap(true);
   v->addWidget(m_map_hint);

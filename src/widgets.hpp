@@ -4,6 +4,7 @@
 
 #include <QMouseEvent>
 #include <QLineEdit>
+#include <QSlider>
 #include <QStringList>
 #include <QWidget>
 #include <QElapsedTimer>
@@ -99,6 +100,30 @@ private:
   struct Meter { float level{}, hold{}; int clip{}; };
   std::array<Meter, Host::meteredOutputs> m_levels{};
   int m_channels{};
+};
+
+class OutputRoutingView final : public QSlider
+{
+public:
+  explicit OutputRoutingView(QWidget* parent = nullptr);
+  double position() const { return double(value()) / maximum(); }
+  void setPosition(double position);
+  void setRouting(int channels, int routedChannels, Granola::Grain::Pan pan,
+                  std::span<const float> peaks, unsigned ticks, bool manual, bool editable);
+
+protected:
+  void paintEvent(QPaintEvent*) override;
+  void mousePressEvent(QMouseEvent*) override;
+  void mouseMoveEvent(QMouseEvent*) override;
+  void keyPressEvent(QKeyEvent*) override;
+  void wheelEvent(QWheelEvent* event) override { event->ignore(); }
+
+private:
+  void pick(double x);
+  int m_channels{1}, m_routed_channels{1};
+  bool m_manual{}, m_editable{};
+  Granola::Grain::Pan m_pan;
+  std::array<float, Host::meteredOutputs> m_peaks{};
 };
 
 //! The complete MIDI note range, playable with the mouse.
