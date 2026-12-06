@@ -1,18 +1,35 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended"],
+  "extends": [
+    "config:recommended"
+  ],
+  "enabledManagers": [
+    "git-submodules"
+  ],
   "git-submodules": {
     "enabled": true
   },
-  "prHourlyLimit": 0,
-  "prConcurrentLimit": 10,
   "packageRules": [
     {
-      "matchManagers": ["git-submodules"],
-      "commitMessagePrefix": "chore(deps): ",
-      "commitMessageTopic": "submodule {{{depName}}}",
-      "automerge": true,
-      "labels": ["dependencies", "submodule"]
+      "matchManagers": [
+        "git-submodules"
+      ],
+      "enabled": false
+    },
+    {
+      "matchManagers": [
+        "git-submodules"
+      ],
+      "matchDepNames": [
+        "third_party/pxs-qt",
+        "third_party/pxs-faust"
+      ],
+      "enabled": true,
+      "automerge": false,
+      "labels": [
+        "dependencies",
+        "submodule"
+      ]
     }
   ]
 }
