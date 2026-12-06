@@ -145,14 +145,13 @@ int main()
     Host meters;
     stableGrains(meters);
     auto sources = std::make_shared<Library>();
-    sources->whiteNoise = makeNoise(false, 48000);
-    sources->pinkNoise = makeNoise(true, 48000);
+    sources->pinkNoise = makePinkNoise(48000);
     sources->capture = sine(1);
     meters.setLibrary(sources);
     meters.set(OutChannels, 1);
     meters.set(Density, 4);
     meters.set(Duration, 0.05);
-    for(const int source : {WhiteNoiseSource, PinkNoiseSource, CaptureSource})
+    for(const int source : {PinkNoiseSource, CaptureSource})
     {
       meters.set(Source, source);
       CHECK(run(meters, 2, 100) > 0.1, "an alternate source is silent");

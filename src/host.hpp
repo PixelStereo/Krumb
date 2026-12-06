@@ -36,13 +36,13 @@ struct Sound
   }
 };
 
-std::shared_ptr<Sound> makeNoise(bool pink, int rate);
+std::shared_ptr<Sound> makePinkNoise(int rate);
 
 //! What the processor plays: one file, and a folder of them
 struct Library
 {
   std::shared_ptr<Sound> file;
-  std::shared_ptr<Sound> whiteNoise, pinkNoise, capture;
+  std::shared_ptr<Sound> pinkNoise, capture;
   std::shared_ptr<Granola::LiveAudio> live;
   std::shared_ptr<Sound> singleSound(int source) const;
   std::string folderPath;

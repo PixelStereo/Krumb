@@ -101,7 +101,6 @@ void declare(pxs::tree::Tree& tree, app::Host& host, unsigned outputs,
     {
       case app::FileSource: return hasSample;
       case app::FolderSource: return folderSize != 0;
-      case app::WhiteNoiseSource:
       case app::PinkNoiseSource: return true;
       case app::LiveSource: return hasLive;
       default: return false;
