@@ -1,0 +1,18 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "git-submodules": {
+    "enabled": true
+  },
+  "prHourlyLimit": 0,
+  "prConcurrentLimit": 10,
+  "packageRules": [
+    {
+      "matchManagers": ["git-submodules"],
+      "commitMessagePrefix": "chore(deps): ",
+      "commitMessageTopic": "submodule {{{depName}}}",
+      "automerge": true,
+      "labels": ["dependencies", "submodule"]
+    }
+  ]
+}
