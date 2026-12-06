@@ -7,10 +7,10 @@
 
 namespace app
 {
-std::shared_ptr<Sound> makeNoise(bool pink, int rate)
+std::shared_ptr<Sound> makePinkNoise(int rate)
 {
   auto sound = std::make_shared<Sound>();
-  sound->name = pink ? "Pink noise" : "White noise";
+  sound->name = "Pink noise";
   sound->rate = rate;
   auto& samples = sound->data.emplace_back(std::size_t(rate) * 8);
   std::mt19937 engine(0x4b52554du);
@@ -22,18 +22,13 @@ std::shared_ptr<Sound> makeNoise(bool pink, int rate)
     sum += band = white();
   for(std::size_t i = 0; i < samples.size(); ++i)
   {
-    if(pink)
+    const auto band = std::countr_zero(i + 1);
+    if(band < int(bands.size()))
     {
-      const auto band = std::countr_zero(i + 1);
-      if(band < int(bands.size()))
-      {
-        sum -= bands[band];
-        sum += bands[band] = white();
-      }
-      samples[i] = float((sum + white()) * 0.045);
+      sum -= bands[band];
+      sum += bands[band] = white();
     }
-    else
-      samples[i] = float(white() * 0.16);
+    samples[i] = float((sum + white()) * 0.045);
   }
   sound->finish();
   return sound;
@@ -61,15 +56,13 @@ void Library::finish()
     v.requested = &s.requested;
     views.push_back(v);
   }
-  for(const auto& sound : {file, whiteNoise, pinkNoise, capture})
+  for(const auto& sound : {file, pinkNoise, capture})
     if(sound && sound->ptrs.empty())
       sound->finish();
 }
 
 std::shared_ptr<Sound> Library::singleSound(int source) const
 {
-  if(source == WhiteNoiseSource)
-    return whiteNoise;
   if(source == PinkNoiseSource)
     return pinkNoise;
   if(source == CaptureSource)

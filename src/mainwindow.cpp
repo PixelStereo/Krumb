@@ -593,7 +593,7 @@ void MainWindow::build()
   srow->addWidget(separator());
 
   {
-    constexpr std::array sources{FileSource, FolderSource, LiveSource, WhiteNoiseSource, PinkNoiseSource};
+    constexpr std::array sources{FileSource, FolderSource, LiveSource, PinkNoiseSource};
     const auto sourceLabels = split(defs[Source].labels);
     QStringList labels;
     for(const auto source : sources)
@@ -1960,11 +1960,8 @@ void MainWindow::setLibrary(std::shared_ptr<Library> lib)
   const int rate = m_audio->rate() > 0 ? m_audio->rate() : 48000;
   if(m_capture_raw && (!lib->capture || lib->capture->rate != rate))
     lib->capture = soundAtRate(m_capture_raw, rate);
-  if(!lib->whiteNoise || lib->whiteNoise->rate != rate)
-  {
-    lib->whiteNoise = makeNoise(false, rate);
-    lib->pinkNoise = makeNoise(true, rate);
-  }
+  if(!lib->pinkNoise || lib->pinkNoise->rate != rate)
+    lib->pinkNoise = makePinkNoise(rate);
   lib->live = m_input.history();
   m_lib = lib;
   m_host.setLibrary(std::make_shared<Library>(*lib));

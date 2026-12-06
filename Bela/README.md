@@ -36,7 +36,7 @@ make PROJECT=KrumbBela COMPILER=gcc 'CPPFLAGS=-std=c++20 -pthread -Iprojects/Kru
 
 ## Bruit et entrée audio
 
-Utilisez `sound/source = white-noise` ou `sound/source = pink-noise` pour jouer sans fichier. Pour jouer l'entrée physique de Bela, ajoutez `live_history = 5`, `10` ou `20` et choisissez `sound/source = live`. Avec `live_history = 0`, la capture de l'entrée est désactivée. Le client de bureau affiche les crêtes des sorties de Bela via OSCQuery.
+Utilisez `sound/source = pink-noise` pour jouer sans fichier. Pour jouer l'entrée physique de Bela, ajoutez `live_history = 5`, `10` ou `20` et choisissez `sound/source = live`. Avec `live_history = 0`, la capture de l'entrée est désactivée. Le client de bureau affiche les crêtes des sorties de Bela via OSCQuery.
 
 Pour jouer sur Bela une prise réalisée sur le bureau, exportez-la en WAV puis indiquez son chemin dans `sample`.
 

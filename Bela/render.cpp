@@ -195,8 +195,7 @@ void configure(BelaContext* context)
         std::size_t(context->audioSampleRate) * (historySeconds + 5));
     engine->setLiveSeconds(int(historySeconds));
   }
-  library->whiteNoise = app::makeNoise(false, int(context->audioSampleRate));
-  library->pinkNoise = app::makeNoise(true, int(context->audioSampleRate));
+  library->pinkNoise = app::makePinkNoise(int(context->audioSampleRate));
   const auto history = library->live;
   if(!sample.empty())
     library->file = loadSound(sample, context->audioSampleRate, budget);
