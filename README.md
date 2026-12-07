@@ -19,6 +19,10 @@ A standalone granular synth for samples and live audio.</p>
 - **⌘ Performance controls** · Play with MIDI or a computer keyboard, map controls with MIDI Learn, or drive Krumb over OSC/OSCQuery.
 - **✦ Presets and effects** · Morph between scoped presets, build an output effects chain, and keep sounds and settings together in a `.krumb` project.
 
+## Plugin (VST3 and Audio Unit)
+
+KRUMB also builds as an instrument for your DAW, in VST3 and, on macOS, Audio Unit. It is not part of the downloads yet: [build it from source](plugin/README.md).
+
 ## Credits
 
 KRUMB adapts the **Granola** engine from the ossia score ecosystem, developed by Pia Baltazar (`bltzr`) and Jean-Michaël Celerier (`jcelerier`). [Granola source](https://github.com/PixelStereo/granola)
