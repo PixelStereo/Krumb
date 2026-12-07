@@ -160,8 +160,10 @@ void Host::setOutputs(int n)
 
 bool Host::configure(double rate, int outputCapacity, int deviceChannels)
 {
+#ifndef KRUMB_NO_EFFECTS
   if(!m_effects.prepare(int(rate), deviceChannels))
     return false;
+#endif
   m_device_channels = deviceChannels;
   reserveOutputs(std::clamp(outputCapacity, 0, 1024));
   g->outputs.audio.samples = m_out_ptrs.data();
@@ -387,7 +389,9 @@ void Host::render(float* out, int frames, int channels) noexcept
       for(int s = 0; s < n; s++)
         o[s * channels + 1] = o[s * channels];
 
+#ifndef KRUMB_NO_EFFECTS
     m_effects.process(o, n, channels);
+#endif
 
     const auto publish = [](std::atomic<float>& meter, float peak) {
       float previous = meter.load(std::memory_order_relaxed);

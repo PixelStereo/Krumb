@@ -1,5 +1,5 @@
 # KRUMB as a VST3 (and, on macOS, Audio Unit) instrument. A project of its own:
-# the engine and JUCE, no Qt.
+# the sound engine and JUCE. No Qt, no effects, no OSC, no MIDI mapping.
 #
 #   cmake -S plugin -B build-plugin -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build-plugin --parallel
@@ -14,7 +14,6 @@ if(APPLE)
 endif()
 
 add_subdirectory(../third_party/JUCE "${CMAKE_BINARY_DIR}/JUCE" EXCLUDE_FROM_ALL)
-add_subdirectory(../third_party/pxs-faust "${CMAKE_BINARY_DIR}/pxs-faust" EXCLUDE_FROM_ALL)
 
 set(KRUMB_PLUGIN_FORMATS VST3)
 if(APPLE)
@@ -43,16 +42,17 @@ target_compile_definitions(KrumbPlugin PUBLIC
   JUCE_WEB_BROWSER=0
   JUCE_USE_CURL=0
   JUCE_VST3_CAN_REPLACE_VST2=0
-  JUCE_USE_MP3AUDIOFORMAT=1)
+  JUCE_USE_MP3AUDIOFORMAT=1
+  KRUMB_NO_EFFECTS=1)
 target_link_libraries(KrumbPlugin
-  PRIVATE juce::juce_audio_utils pxs::faust
+  PRIVATE juce::juce_audio_utils
   PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags)
 
 # The processor and its editor, without a DAW
 enable_testing()
 juce_add_console_app(plugin_test)
 target_sources(plugin_test PRIVATE tests/plugin_test.cpp)
-target_link_libraries(plugin_test PRIVATE KrumbPlugin juce::juce_audio_utils pxs::faust)
+target_link_libraries(plugin_test PRIVATE KrumbPlugin juce::juce_audio_utils)
 target_compile_definitions(plugin_test PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1) # it waits for the loading thread
 add_test(NAME plugin COMMAND plugin_test)
 

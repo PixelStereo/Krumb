@@ -1,6 +1,6 @@
 # KRUMB as a plugin
 
-The KRUMB engine as a stereo instrument, in VST3 and, on macOS, Audio Unit. It is built with [JUCE](https://github.com/juce-framework/JUCE) (used under the AGPLv3) and does not need Qt.
+The KRUMB sound engine, and nothing else, as a stereo instrument, in VST3 and, on macOS, Audio Unit. It is built with [JUCE](https://github.com/juce-framework/JUCE) (used under the AGPLv3) and does not need Qt.
 
 ## Build
 
@@ -25,7 +25,7 @@ Open or drop a sound, or a folder of sounds. MIDI notes play it, and every contr
 ## What the app has and the plugin does not
 
 - Live input and capture
-- The output effects
+- The output effects (use your DAW's)
 - `.krumb` projects, presets and morphing
 - MIDI Learn and OSC/OSCQuery (map controls in your DAW)
 - More than two outputs

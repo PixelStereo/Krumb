@@ -2,7 +2,10 @@
 // Granola's processor (as it is in score) with what a host gives it: its
 // controls as atomics, the sounds, MIDI, a clock and the output buffers.
 #include "params.hpp"
+// The plugin is built without the output effects: the DAW has its own
+#ifndef KRUMB_NO_EFFECTS
 #include <pxs/faust/Effects.h>
+#endif
 
 #include <GranolaModel.hpp>
 
@@ -74,9 +77,11 @@ public:
   double rate() const { return m_rate; }
   void setLibrary(std::shared_ptr<Library> lib);
   void setLiveSeconds(int seconds) { m_live_seconds.store(seconds, std::memory_order_relaxed); }
-  void collect();
+  void collect(); // frees what the audio thread let go of, once no grain pins it
   int deviceChannels() const { return m_device_channels; }
-  pxs::faust::Chain& effects() { return m_effects; } // frees what the audio thread let go of, once no grain pins it
+#ifndef KRUMB_NO_EFFECTS
+  pxs::faust::Chain& effects() { return m_effects; }
+#endif
 
   // ---- what the panel shows
   int headCount() const noexcept { return m_head_count.load(std::memory_order_relaxed); }
@@ -121,7 +126,9 @@ private:
   std::atomic<bool> m_trigger{false};
   double m_rate{48000};
   std::unique_ptr<Granola::Granola> g;
+#ifndef KRUMB_NO_EFFECTS
   pxs::faust::Chain m_effects;
+#endif
   int m_device_channels{2};
   int64_t m_frames_run{0};
 
