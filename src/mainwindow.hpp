@@ -102,6 +102,7 @@ private:
   void loadFolder(const QString& dir, bool select = true); // select: switches Source to Folder
   void setLibrary(std::shared_ptr<Library> lib);
   void showSound();
+  void grainsByTime(double seconds); // for a long sound just chosen
   void showPeak();
   void showOutputRouting(std::span<const float> peaks, unsigned ticks = 1);
   void updateEnabled();

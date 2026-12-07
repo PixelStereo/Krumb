@@ -630,6 +630,15 @@ void WaveformView::setLive(std::shared_ptr<Granola::LiveAudio> live, int seconds
   update();
 }
 
+void WaveformView::setLoading(const QString& what, double progress)
+{
+  if(what == m_loading && progress == m_loading_progress)
+    return;
+  m_loading = what;
+  m_loading_progress = std::clamp(progress, 0., 1.);
+  update();
+}
+
 void WaveformView::sync()
 {
   // Refresh the overview at 15 Hz while the grain indicators update at 60 Hz.
@@ -692,6 +701,7 @@ int WaveformView::sourceChannels() const
 
 void WaveformView::rebuild()
 {
+  m_base_stale = true;
   if(m_live)
   {
     m_live_end = m_live->end();
@@ -778,6 +788,26 @@ void WaveformView::paintEvent(QPaintEvent*)
 {
   QPainter p(this);
   const auto pal = pxs::current();
+  const auto drawLoading = [&] {
+    if(m_loading.isEmpty())
+      return;
+    const double bw = std::min(420., width() - 24.);
+    const QRectF box((width() - bw) / 2., height() / 2. - 22., bw, 44.);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(pal.link, 1));
+    p.setBrush(pal.base);
+    p.drawRoundedRect(box, 8, 8);
+    p.setPen(pal.text);
+    p.setFont(font());
+    const QString text = QFontMetrics(font()).elidedText(m_loading, Qt::ElideMiddle, int(bw) - 24);
+    p.drawText(box.adjusted(12, 4, -12, -14), Qt::AlignCenter, text);
+    const QRectF bar = box.adjusted(12, box.height() - 12, -12, -7);
+    p.setPen(Qt::NoPen);
+    p.setBrush(pal.dark);
+    p.drawRoundedRect(bar, 2, 2);
+    p.setBrush(pal.link);
+    p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * m_loading_progress, bar.height()), 2, 2);
+  };
   const QColor accent = pal.link.darker(125);
   const int w = width(), h = height();
   QPainterPath frame;
@@ -787,6 +817,11 @@ void WaveformView::paintEvent(QPaintEvent*)
   p.fillRect(rect(), pal.dark);
   if(m_lo.empty())
   {
+    if(!m_loading.isEmpty())
+    {
+      drawLoading();
+      return;
+    }
     p.setRenderHint(QPainter::Antialiasing);
     QColor edge = pal.muted;
     edge.setAlpha(110);
@@ -807,163 +842,184 @@ void WaveformView::paintEvent(QPaintEvent*)
     return;
   }
 
-  const int rows = int(m_lo.size());
-  for(int c = 0; c < rows; c++)
-  {
-    const double mid = h * (c + 0.5) / rows, amp = h / rows * 0.46;
-    p.setPen(accent);
-    for(int x = 0; x < w && x < int(m_lo[c].size()); x++)
-      p.drawLine(QPointF(x, mid - m_hi[c][x] * amp), QPointF(x, mid - m_lo[c][x] * amp - 0.5));
-  }
-
-  // Outside of the region: dimmed, with its edges
-  const double rx0 = regionLo() * w, rx1 = (regionLo() + regionLen()) * w;
-  QColor dim = pal.base.darker(125);
-  dim.setAlpha(190);
-  p.fillRect(QRectF(0, 0, rx0, h), dim);
-  p.fillRect(QRectF(rx1, 0, w - rx1, h), dim);
-  if(regionLen() < 0.999)
-  {
-    p.setPen(QPen(pal.text, 1));
-    p.drawLine(QPointF(rx0, 0), QPointF(rx0, h));
-    p.drawLine(QPointF(rx1, 0), QPointF(rx1, h));
-  }
-  p.setPen(Qt::NoPen);
-  p.setBrush(pal.text);
-  for(double hx : {rx0, rx1})
-  {
-    const QPointF tri[] = {{hx - 5, 0}, {hx + 5, 0}, {hx, 8}};
-    p.drawPolygon(tri, 3);
-  }
-
-  // Where the grains of these settings start, end and read, worked out as the
-  // processor draws each grain, so that every deviation shows its effect
   const SpreadSettings st = spreadSettings();
-  if(!m_spread_known || st != m_spread_key || w != m_spread_bins)
-  {
-    m_spread.compute(st, w);
-    m_spread_key = st;
-    m_spread_bins = w;
-    m_spread_known = true;
-  }
-  const GrainSpread& sp = m_spread;
-  const QColor startColor = pal.secondaryAccent;
-  const QColor endColor = pal.link;
-
-  // The sound the grains read, lit by how often they read it
-  for(int x = 0; x < w; x++)
-  {
-    const float c = sp.cover[std::size_t(x)];
-    if(c <= 0.001f)
-      continue;
-    QColor t = pal.text;
-    t.setAlpha(int(10 + 70 * std::sqrt(c)));
-    p.fillRect(QRectF(x, 0, 1, h), t);
-  }
-
+  const double band = 34.;
   const double nominalStart = (regionLo() + std::clamp(shownPos(), 0., 1.) * regionLen()) * w;
   const double nominalEnd = std::clamp(nominalStart / w + partOfRegion() * regionLen(), 0., regionLo() + regionLen()) * w;
-
-  // Starts above, ends below: the share of grains that start (end) at each place, with where 95 % of them are
-  const double band = 34.;
-  const auto bell = [&](const std::vector<float>& d, bool top, const QColor& color) {
-    float peak = 0.f;
-    for(float v : d)
-      peak = std::max(peak, v);
-    if(peak <= 0.f)
-      return;
-    // Smoothed over a few pixels: the draws are many, the pixels more
-    std::vector<float> sm(d.size());
-    const int r = std::max(2, int(d.size()) / 120);
-    for(int x = 0; x < int(d.size()); x++)
-    {
-      float sum = 0.f;
-      int n = 0;
-      for(int k = std::max(0, x - r); k <= std::min(int(d.size()) - 1, x + r); k++, n++)
-        sum += d[std::size_t(k)];
-      sm[std::size_t(x)] = sum / float(n);
-    }
-    float smooth_peak = 0.f;
-    for(float v : sm)
-      smooth_peak = std::max(smooth_peak, v);
-    QPainterPath path;
-    const double base = top ? band : h - band;
-    path.moveTo(0, base);
-    for(int x = 0; x < int(sm.size()); x++)
-      path.lineTo(x + 0.5, base + (top ? -1. : 1.) * (sm[std::size_t(x)] / smooth_peak) * (band - 4.));
-    path.lineTo(sm.size(), base);
-    QColor fill = color;
-    fill.setAlpha(110);
-    p.setBrush(fill);
-    p.setPen(QPen(color, 1));
-    p.drawPath(path);
-  };
-  const bool spreadStarts = st.placeDev > 0. || st.folds;
-  const bool spreadEnds = st.placeDev > 0. || st.durDev > 0. || (st.keepTime && st.rateDev > 0.);
-  if(st.placeDev > 0.)
-    bell(sp.starts, true, startColor);
-  if(spreadEnds)
-    bell(sp.ends, false, endColor);
-
-  // The mean grain: from where it starts to where it ends
-  QColor win = accent;
-  win.setAlpha(50);
-  p.setPen(Qt::NoPen);
-  p.setBrush(win);
-  p.drawRect(QRectF(nominalStart, band, std::max(nominalEnd - nominalStart, 1.), h - 2 * band));
-  p.setBrush(Qt::NoBrush);
-  p.setPen(QPen(startColor, 1.5));
-  p.drawLine(QPointF(nominalStart, 0), QPointF(nominalStart, h));
-  p.setPen(QPen(endColor, 1.5));
-  p.drawLine(QPointF(nominalEnd, 0), QPointF(nominalEnd, h));
-
-  // Brackets: where 95 % of the grains start, where 95 % end, the thin ones the farthest
-  const auto bracket = [&](double a, double b, double amin, double amax, double y, const QColor& color) {
-    if((b - a) * w < 1.)
-      return;
-    p.setPen(QPen(color, 1, Qt::DotLine));
-    p.drawLine(QPointF(amin * w, y), QPointF(amax * w, y));
-    p.setPen(QPen(color, 2));
-    p.drawLine(QPointF(a * w, y), QPointF(b * w, y));
-    p.drawLine(QPointF(a * w, y - 4), QPointF(a * w, y + 4));
-    p.drawLine(QPointF(b * w, y - 4), QPointF(b * w, y + 4));
-  };
-  if(spreadStarts)
-    bracket(sp.startLo, sp.startHi, sp.startMin, sp.startMax, band + 4, startColor);
-  if(spreadEnds)
-    bracket(sp.endLo, sp.endHi, sp.endMin, sp.endMax, h - band - 4, endColor);
-
-  // What each colour is, on a chip of its own so that the curves do not hide it
-  QFont small = font();
-  small.setPointSizeF(std::max(small.pointSizeF() * 0.85, 7.));
-  p.setFont(small);
-  const QString legendStart = tr("\u25CF start"), legendEnd = tr("\u25CF end"), legendHelp = tr("brighter = read more often");
-  const QFontMetrics fm(small);
-  const int gap = 10;
-  const int lw = fm.horizontalAdvance(legendStart) + fm.horizontalAdvance(legendEnd) + fm.horizontalAdvance(legendHelp) + 4 * gap;
-  const QRectF chip(w - lw - 8, 6, lw, 16);
-  QColor chipColor = pal.base.darker(150);
-  chipColor.setAlpha(215);
-  p.setPen(Qt::NoPen);
-  p.setBrush(chipColor);
-  p.drawRoundedRect(chip, 4, 4);
-  double lx = chip.left() + gap;
-  p.setPen(startColor);
-  p.drawText(QRectF(lx, chip.top(), 200, chip.height()), Qt::AlignLeft | Qt::AlignVCenter, legendStart);
-  lx += fm.horizontalAdvance(legendStart) + gap;
-  p.setPen(endColor);
-  p.drawText(QRectF(lx, chip.top(), 200, chip.height()), Qt::AlignLeft | Qt::AlignVCenter, legendEnd);
-  lx += fm.horizontalAdvance(legendEnd) + gap;
-  p.setPen(pal.muted);
-  p.drawText(QRectF(lx, chip.top(), 300, chip.height()), Qt::AlignLeft | Qt::AlignVCenter, legendHelp);
-  p.setFont(font());
-  if(m_host.get(DurationMode) < 0.5)
+  const bool timed = m_host.get(DurationMode) >= 0.5;
+  const qreal ratio = devicePixelRatioF();
+  const QSize pixels = size() * ratio;
+  if(m_base_stale || !m_spread_known || st != m_spread_key || w != m_spread_bins || m_base.size() != pixels
+     || nominalStart != m_base_start || nominalEnd != m_base_end || timed != m_base_timed)
   {
+    m_base_stale = false;
+    m_base_start = nominalStart;
+    m_base_end = nominalEnd;
+    m_base_timed = timed;
+    m_base = QPixmap(pixels);
+    m_base.setDevicePixelRatio(ratio);
+    m_base.fill(Qt::transparent);
+    QPainter p(&m_base);
+    p.setFont(font());
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setClipPath(frame);
+    p.fillRect(rect(), pal.dark);
+
+    const int rows = int(m_lo.size());
+    for(int c = 0; c < rows; c++)
+    {
+      const double mid = h * (c + 0.5) / rows, amp = h / rows * 0.46;
+      p.setPen(accent);
+      for(int x = 0; x < w && x < int(m_lo[c].size()); x++)
+        p.drawLine(QPointF(x, mid - m_hi[c][x] * amp), QPointF(x, mid - m_lo[c][x] * amp - 0.5));
+    }
+
+    // Outside of the region: dimmed, with its edges
+    const double rx0 = regionLo() * w, rx1 = (regionLo() + regionLen()) * w;
+    QColor dim = pal.base.darker(125);
+    dim.setAlpha(190);
+    p.fillRect(QRectF(0, 0, rx0, h), dim);
+    p.fillRect(QRectF(rx1, 0, w - rx1, h), dim);
+    if(regionLen() < 0.999)
+    {
+      p.setPen(QPen(pal.text, 1));
+      p.drawLine(QPointF(rx0, 0), QPointF(rx0, h));
+      p.drawLine(QPointF(rx1, 0), QPointF(rx1, h));
+    }
     p.setPen(Qt::NoPen);
-    p.setBrush(endColor);
-    const QPointF tab[] = {{nominalEnd - 4, double(h)}, {nominalEnd + 4, double(h)}, {nominalEnd, double(h - 7)}};
-    p.drawPolygon(tab, 3);
+    p.setBrush(pal.text);
+    for(double hx : {rx0, rx1})
+    {
+      const QPointF tri[] = {{hx - 5, 0}, {hx + 5, 0}, {hx, 8}};
+      p.drawPolygon(tri, 3);
+    }
+
+    // Where the grains of these settings start, end and read, worked out as the
+    // processor draws each grain, so that every deviation shows its effect
+    if(!m_spread_known || st != m_spread_key || w != m_spread_bins)
+    {
+      m_spread.compute(st, w);
+      m_spread_key = st;
+      m_spread_bins = w;
+      m_spread_known = true;
+    }
+    const GrainSpread& sp = m_spread;
+    const QColor startColor = pal.secondaryAccent;
+    const QColor endColor = pal.link;
+
+    // The sound the grains read, lit by how often they read it
+    for(int x = 0; x < w; x++)
+    {
+      const float c = sp.cover[std::size_t(x)];
+      if(c <= 0.001f)
+        continue;
+      QColor t = pal.text;
+      t.setAlpha(int(10 + 70 * std::sqrt(c)));
+      p.fillRect(QRectF(x, 0, 1, h), t);
+    }
+
+    // Starts above, ends below: the share of grains that start (end) at each place, with where 95 % of them are
+    const auto bell = [&](const std::vector<float>& d, bool top, const QColor& color) {
+      float peak = 0.f;
+      for(float v : d)
+        peak = std::max(peak, v);
+      if(peak <= 0.f)
+        return;
+      // Smoothed over a few pixels: the draws are many, the pixels more
+      std::vector<float> sm(d.size());
+      const int r = std::max(2, int(d.size()) / 120);
+      for(int x = 0; x < int(d.size()); x++)
+      {
+        float sum = 0.f;
+        int n = 0;
+        for(int k = std::max(0, x - r); k <= std::min(int(d.size()) - 1, x + r); k++, n++)
+          sum += d[std::size_t(k)];
+        sm[std::size_t(x)] = sum / float(n);
+      }
+      float smooth_peak = 0.f;
+      for(float v : sm)
+        smooth_peak = std::max(smooth_peak, v);
+      QPainterPath path;
+      const double base = top ? band : h - band;
+      path.moveTo(0, base);
+      for(int x = 0; x < int(sm.size()); x++)
+        path.lineTo(x + 0.5, base + (top ? -1. : 1.) * (sm[std::size_t(x)] / smooth_peak) * (band - 4.));
+      path.lineTo(sm.size(), base);
+      QColor fill = color;
+      fill.setAlpha(110);
+      p.setBrush(fill);
+      p.setPen(QPen(color, 1));
+      p.drawPath(path);
+    };
+    const bool spreadStarts = st.placeDev > 0. || st.folds;
+    const bool spreadEnds = st.placeDev > 0. || st.durDev > 0. || (st.keepTime && st.rateDev > 0.);
+    if(st.placeDev > 0.)
+      bell(sp.starts, true, startColor);
+    if(spreadEnds)
+      bell(sp.ends, false, endColor);
+
+    // The mean grain: from where it starts to where it ends
+    QColor win = accent;
+    win.setAlpha(50);
+    p.setPen(Qt::NoPen);
+    p.setBrush(win);
+    p.drawRect(QRectF(nominalStart, band, std::max(nominalEnd - nominalStart, 1.), h - 2 * band));
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(startColor, 1.5));
+    p.drawLine(QPointF(nominalStart, 0), QPointF(nominalStart, h));
+    p.setPen(QPen(endColor, 1.5));
+    p.drawLine(QPointF(nominalEnd, 0), QPointF(nominalEnd, h));
+
+    // Brackets: where 95 % of the grains start, where 95 % end, the thin ones the farthest
+    const auto bracket = [&](double a, double b, double amin, double amax, double y, const QColor& color) {
+      if((b - a) * w < 1.)
+        return;
+      p.setPen(QPen(color, 1, Qt::DotLine));
+      p.drawLine(QPointF(amin * w, y), QPointF(amax * w, y));
+      p.setPen(QPen(color, 2));
+      p.drawLine(QPointF(a * w, y), QPointF(b * w, y));
+      p.drawLine(QPointF(a * w, y - 4), QPointF(a * w, y + 4));
+      p.drawLine(QPointF(b * w, y - 4), QPointF(b * w, y + 4));
+    };
+    if(spreadStarts)
+      bracket(sp.startLo, sp.startHi, sp.startMin, sp.startMax, band + 4, startColor);
+    if(spreadEnds)
+      bracket(sp.endLo, sp.endHi, sp.endMin, sp.endMax, h - band - 4, endColor);
+
+    // What each colour is, on a chip of its own so that the curves do not hide it
+    QFont small = font();
+    small.setPointSizeF(std::max(small.pointSizeF() * 0.85, 7.));
+    p.setFont(small);
+    const QString legendStart = tr("\u25CF start"), legendEnd = tr("\u25CF end"), legendHelp = tr("brighter = read more often");
+    const QFontMetrics fm(small);
+    const int gap = 10;
+    const int lw = fm.horizontalAdvance(legendStart) + fm.horizontalAdvance(legendEnd) + fm.horizontalAdvance(legendHelp) + 4 * gap;
+    const QRectF chip(w - lw - 8, 6, lw, 16);
+    QColor chipColor = pal.base.darker(150);
+    chipColor.setAlpha(215);
+    p.setPen(Qt::NoPen);
+    p.setBrush(chipColor);
+    p.drawRoundedRect(chip, 4, 4);
+    double lx = chip.left() + gap;
+    p.setPen(startColor);
+    p.drawText(QRectF(lx, chip.top(), 200, chip.height()), Qt::AlignLeft | Qt::AlignVCenter, legendStart);
+    lx += fm.horizontalAdvance(legendStart) + gap;
+    p.setPen(endColor);
+    p.drawText(QRectF(lx, chip.top(), 200, chip.height()), Qt::AlignLeft | Qt::AlignVCenter, legendEnd);
+    lx += fm.horizontalAdvance(legendEnd) + gap;
+    p.setPen(pal.muted);
+    p.drawText(QRectF(lx, chip.top(), 300, chip.height()), Qt::AlignLeft | Qt::AlignVCenter, legendHelp);
+    p.setFont(font());
+    if(m_host.get(DurationMode) < 0.5)
+    {
+      p.setPen(Qt::NoPen);
+      p.setBrush(endColor);
+      const QPointF tab[] = {{nominalEnd - 4, double(h)}, {nominalEnd + 4, double(h)}, {nominalEnd, double(h - 7)}};
+      p.drawPolygon(tab, 3);
+    }
+
   }
+  p.drawPixmap(0, 0, m_base);
 
   // Follow the grain's read path horizontally and its lifetime vertically.
   const int heads = m_host.headCount();
@@ -1041,6 +1097,7 @@ void WaveformView::paintEvent(QPaintEvent*)
   p.drawText(QRect(12, 21, w - 24, 16), Qt::AlignLeft | Qt::AlignVCenter,
       tr("Position %1 \u00b1 %2 %  \u00b7  %n grain(s) playing", nullptr, heads)
           .arg(m_host.get(Position), 0, 'f', 2).arg(int(std::round(m_host.get(PositionDev) * 100))));
+  drawLoading();
 
 }
 

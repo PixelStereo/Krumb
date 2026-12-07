@@ -164,6 +164,8 @@ public:
   bool hasLiveInput() const { return bool(m_live); }
   void setLive(std::shared_ptr<Granola::LiveAudio> live, int seconds);
   void sync();
+  //! What is being read, over the sound, with how far it is (0 to 1); empty: nothing
+  void setLoading(const QString& what, double progress = 0.);
   QSize sizeHint() const override { return {900, 135}; }
 signals:
   void valueEdited(int param, double value);
@@ -218,6 +220,12 @@ private:
   SpreadSettings m_spread_key;
   int m_spread_bins{0};
   bool m_spread_known{false};
+  // All but the moving grains, painted again only when it changes
+  QPixmap m_base;
+  double m_base_start{}, m_base_end{};
+  bool m_base_timed{false}, m_base_stale{true};
+  QString m_loading;
+  double m_loading_progress{};
 };
 
 //! The window of a grain, from the shape the processor plays; click or drag on

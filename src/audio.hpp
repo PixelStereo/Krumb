@@ -116,6 +116,7 @@ signals:
   void folderLoaded(QString dir, std::vector<std::shared_ptr<Sound>> sounds,
                     QStringList paths, QStringList unavailable, bool select);
   void failed(QString message);
+  void progress(QString file, double part); // of the file being read, 0 to 1
 
 private:
   uint64_t m_file_request{}, m_folder_request{};
