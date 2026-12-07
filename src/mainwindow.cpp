@@ -242,6 +242,10 @@ MainWindow::MainWindow()
     finishCapture();
     statusBar()->showMessage(tr("Recording limit reached. The captured take is ready."), 8000);
   });
+  connect(&m_loader, &SoundLoader::progress, this, [this](const QString& file, double part) {
+    if(m_file_loading || m_folder_loading)
+      m_wave->setLoading(tr("Loading %1… %2 %").arg(file).arg(int(part * 100)), part);
+  });
   connect(&m_loader, &SoundLoader::fileFailed, this, [this] {
     m_file_loading = false;
     updateMediaStatus();
@@ -254,7 +258,10 @@ MainWindow::MainWindow()
     lib->file = std::move(s);
     setLibrary(lib);
     if(select && !m_remote.active())
+    {
       set(Source, FileSource, From::Project);
+      grainsByTime(m_lib->file->seconds());
+    }
   });
   connect(&m_loader, &SoundLoader::folderLoaded, this,
       [this](QString dir, std::vector<std::shared_ptr<Sound>> sounds,
@@ -275,7 +282,13 @@ MainWindow::MainWindow()
           if(m_remote.active())
             m_host.set(Source, 1);
           else
+          {
             set(Source, FolderSource, From::Project);
+            double longest = 0.;
+            for(const auto& sound : lib->folder)
+              longest = std::max(longest, sound->seconds());
+            grainsByTime(longest);
+          }
         }
       });
   connect(&m_loader, &SoundLoader::failed, this, [this](const QString& m) { statusBar()->showMessage(m, 8000); });
@@ -299,6 +312,8 @@ MainWindow::MainWindow()
       if(m_map->telemetry(m_map_selected, &t))
         m_filters->setTrace(true, t.input, t.stages);
     }
+    if(!m_file_loading && !m_folder_loading)
+      m_wave->setLoading({});
     if(m_remote.active())
       return;
     showSound();
@@ -1933,12 +1948,14 @@ void MainWindow::loadFile(const QString& p, bool select)
 {
   m_file_loading = true;
   statusBar()->showMessage(tr("Reading %1…").arg(p));
+  m_wave->setLoading(tr("Loading %1…").arg(QFileInfo(p).fileName()));
   m_loader.loadFile(p, m_audio->rate(), select);
 }
 void MainWindow::loadFolder(const QString& d, bool select)
 {
   m_folder_loading = true;
   statusBar()->showMessage(tr("Reading %1…").arg(d));
+  m_wave->setLoading(tr("Loading %1…").arg(QFileInfo(d).fileName()));
   m_loader.loadFolder(d, m_audio->rate(), select);
 }
 
@@ -1971,6 +1988,17 @@ void MainWindow::setLibrary(std::shared_ptr<Library> lib)
   statusBar()->showMessage(tr("Sounds ready"), 3000);
   showSound();
   updateEnabled();
+}
+
+void MainWindow::grainsByTime(double seconds)
+{
+  // In Region mode a grain is a part of the sound: several seconds each in a long
+  // one, and what is changed is heard that much later
+  constexpr double longSound = 60.;
+  if(seconds < longSound || m_host.get(DurationMode) > 0.5)
+    return;
+  set(DurationMode, 1, From::Project);
+  statusBar()->showMessage(tr("Long sound: Duration mode set to Time"), 8000);
 }
 
 void MainWindow::showSound()

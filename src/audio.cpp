@@ -442,7 +442,7 @@ void SoundLoader::decode(
   auto finished = std::make_shared<bool>(false);
 
   auto source_rate = std::make_shared<int>(int(rate));
-  connect(decoder, &QAudioDecoder::bufferReady, this, [decoder, sound, source_rate] {
+  connect(decoder, &QAudioDecoder::bufferReady, this, [this, decoder, sound, source_rate] {
     const QAudioBuffer b = decoder->read();
     if(!b.isValid())
       return;
@@ -470,10 +470,18 @@ void SoundLoader::decode(
     for(int c = 0; c < ch; c++)
     {
       auto& dst = sound->data[c];
-      dst.reserve(dst.size() + n);
+      // Room for the whole file at once when its length is known. Never reserve
+      // just this buffer: that copies all that was read, once per buffer.
+      if(dst.empty() && decoder->duration() > 0)
+        dst.reserve(std::size_t(double(decoder->duration()) / 1000. * fmt.sampleRate()) + std::size_t(fmt.sampleRate()));
+      const auto at = dst.size();
+      dst.resize(at + n);
       for(int i = 0; i < n; i++)
-        dst.push_back(sample(i * ch + c));
+        dst[at + i] = sample(i * ch + c);
     }
+    if(decoder->duration() > 0)
+      emit progress(QString::fromStdString(sound->name),
+                    std::clamp(double(decoder->position()) / double(decoder->duration()), 0., 1.));
   });
   connect(decoder, &QAudioDecoder::finished, this, [this, decoder, sound, finished, done, source_rate, rate] {
     if(std::exchange(*finished, true))
