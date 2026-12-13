@@ -1,4 +1,5 @@
 #include "mainwindow.hpp"
+#include "tree_control.hpp"
 
 #include "logo.hpp"
 #include "fxpanel.hpp"
@@ -1259,53 +1260,9 @@ void MainWindow::declare()
   using namespace pxs::core::tree;
   for(const Def& d : defs)
   {
-    const P id = d.id;
-    const auto type = d.kind == Kind::Float  ? pxs::core::tree::Parameter::Type::Float
-                      : d.kind == Kind::Int  ? pxs::core::tree::Parameter::Type::Int
-                      : d.kind == Kind::Bool ? pxs::core::tree::Parameter::Type::Bool
-                                             : pxs::core::tree::Parameter::Type::Choice;
-    auto p = std::make_unique<pxs::core::tree::Parameter>(d.address, d.label, type);
-    std::vector<std::string> keys;
-    for(const auto& k : split(d.keys))
-      keys.push_back(k.toStdString());
-    if(d.kind == Kind::Choice)
-      p->choices(keys);
-    else if(d.kind != Kind::Bool)
-      p->range(d.min, d.max);
-    pxs::core::Value def = d.kind == Kind::Choice ? pxs::core::Value(keys[std::size_t(d.def)])
-                           : d.kind == Kind::Bool ? pxs::core::Value(d.def > 0.5)
-                           : d.kind == Kind::Int  ? pxs::core::Value(int(d.def))
-                                                  : pxs::core::Value(d.def);
-    p->byDefault(def).animatable();
-    p->bind(
-        [this, id, kind = d.kind, keys]() -> pxs::core::Value {
-          const double v = value(id);
-          switch(kind)
-          {
-            case Kind::Bool: return pxs::core::Value(v > 0.5);
-            case Kind::Int: return pxs::core::Value(int(v));
-            case Kind::Choice: return pxs::core::Value(keys[std::size_t(std::clamp(int(v), 0, int(keys.size()) - 1))]);
-            default: return pxs::core::Value(v);
-          }
-        },
-        [this, id, kind = d.kind, keys](const pxs::core::Value& v) {
-          double x = 0.;
-          if(kind == Kind::Choice)
-          {
-            const auto* s = v.get<std::string>();
-            if(!s)
-              return;
-            const auto it = std::find(keys.begin(), keys.end(), *s);
-            if(it == keys.end())
-              return;
-            x = double(it - keys.begin());
-          }
-          else if(auto n = v.number())
-            x = *n;
-          else
-            return;
-          set(id, x, From::Osc);
-        });
+    auto p = treeControl(d.id, [this](P id) { return value(id); },
+                         [this](P id, double v) { set(id, v, From::Osc); });
+    p->animatable();
     m_tree.add(path(d).toStdString(), std::move(p)).description = d.help;
   }
   const auto addState = [this](const char* path, const char* name, auto read, auto restore) {

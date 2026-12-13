@@ -18,7 +18,7 @@ mkdir -- "$1"
 cp -- "$root/Bela/"{render.cpp,osc.cpp,osc.hpp,krumb.conf} "$1/"
 cp -- "$root/LICENSE" "$1/"
 mkdir -- "$1/src"
-cp -- "$root/src/"{host.cpp,host.hpp,params.hpp} "$1/src/"
+cp -- "$root/src/"{host.cpp,host.hpp,params.hpp,tree_control.hpp} "$1/src/"
 cp -R -- "$root/src/"{compat,granola} "$1/src/"
 
 mkdir -p -- "$1/src/pxs-faust"

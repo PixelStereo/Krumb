@@ -43,17 +43,8 @@ unsigned port(const std::string& value)
 
 double parameter(const app::Def& def, const std::string& value)
 {
-  if(def.keys)
-  {
-    std::string_view keys{def.keys};
-    for(int index = 0; !keys.empty(); ++index)
-    {
-      const auto comma = keys.find(',');
-      if(keys.substr(0, comma) == value)
-        return index;
-      keys.remove_prefix(comma == keys.npos ? keys.size() : comma + 1);
-    }
-  }
+  if(const auto index = app::choiceIndex(def.id, value))
+    return *index;
 
   std::size_t parsed{};
   const auto number = std::stod(value, &parsed);
