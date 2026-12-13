@@ -15,11 +15,6 @@ QString rootFor(const pxs::oscquery::RemoteTree& tree)
 {
   return tree.find("/play/density") ? QStringLiteral("/") : QStringLiteral("/krumb/");
 }
-
-QStringList keysFor(P id)
-{
-  return QString::fromLatin1(defs[id].keys).split(',');
-}
 }
 
 BelaRemote::BelaRemote(QObject* parent)
@@ -97,7 +92,7 @@ bool BelaRemote::set(P id, double value)
   value = std::clamp(value, control.low, control.high);
   QJsonValue argument(value);
   if(defs[id].kind == Kind::Choice)
-    argument = keysFor(id).at(int(value));
+    argument = QString::fromStdString(choiceKeys(id).at(int(value)));
   else if(defs[id].kind == Kind::Bool)
     argument = QJsonValue(value > 0.5);
 
@@ -153,9 +148,8 @@ void BelaRemote::apply(const pxs::oscquery::RemoteTree& tree, const std::array<C
     const auto value = node->value.at(0);
     if(def.kind == Kind::Choice)
     {
-      const auto index = keysFor(def.id).indexOf(value.toString());
-      if(index >= 0)
-        control.value = index;
+      if(const auto index = choiceIndex(def.id, value.toString().toStdString()))
+        control.value = *index;
     }
     else if(def.kind == Kind::Bool)
       control.value = value.isBool() ? value.toBool() : value.toDouble() != 0.;

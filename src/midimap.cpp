@@ -1,4 +1,5 @@
 #include "midimap.hpp"
+#include "tree_control.hpp"
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -10,7 +11,6 @@ namespace app
 {
 namespace
 {
-QStringList split(const char* s) { return s ? QString(s).split(',') : QStringList{}; }
 const QString root = QStringLiteral("krumb/");
 }
 
@@ -90,7 +90,7 @@ void MidiMap::tick(double dt)
     if(d.kind == Kind::Float || d.kind == Kind::Int)
       it.filters.push_back(InteractionStage::remap(0, 1, d.min, d.max));
     else if(d.kind == Kind::Choice)
-      it.filters.push_back(InteractionStage::remap(0, 1, 0, split(d.keys).size() - 1));
+      it.filters.push_back(InteractionStage::remap(0, 1, 0, int(choiceKeys(d.id).size()) - 1));
   }
   m_runner.configureTarget(it, 0, m_pending);
   const quint64 id = m_runner.addInteraction(it);
@@ -198,21 +198,15 @@ bool MidiMap::parameterInfo(quint64 holder, const QString& path, ParamInfo* info
     return false;
   const Def& d = defs[*id];
   i.label = QString::fromUtf8(d.label);
-  switch(d.kind)
-  {
-    case Kind::Float: i.type = ParamInfo::Type::Float; break;
-    case Kind::Int: i.type = ParamInfo::Type::Int; break;
-    case Kind::Bool: i.type = ParamInfo::Type::Bool; break;
-    case Kind::Choice: i.type = ParamInfo::Type::Choice; break;
-  }
-  i.ramp = (d.kind == Kind::Float || d.kind == Kind::Int) ? ParamInfo::Ramp::Linear : ParamInfo::Ramp::Cut;
+  i.type = controlType(d.kind);
+  i.ramp = i.isNumber() ? ParamInfo::Ramp::Linear : ParamInfo::Ramp::Cut;
   i.min = i.lo = d.min;
   i.max = i.hi = d.max;
   i.step = d.kind == Kind::Float ? (d.max - d.min) / 100. : 1.;
   i.defaultValue = d.def;
-  i.animatable = d.kind == Kind::Float || d.kind == Kind::Int;
-  if(d.kind == Kind::Choice)
-    i.choices = split(d.keys);
+  i.animatable = i.isNumber();
+  for(const auto& key : choiceKeys(d.id))
+    i.choices.append(QString::fromStdString(key));
   *info = i;
   return true;
 }
@@ -250,10 +244,10 @@ bool MidiMap::writeValue(quint64 holder, const QString& path, const QVariant& va
   double v = 0.;
   if(value.typeId() == QMetaType::QString) // a choice, by its key
   {
-    const int i = int(split(d.keys).indexOf(value.toString()));
-    if(i < 0)
+    const auto index = choiceIndex(d.id, value.toString().toStdString());
+    if(!index)
       return false;
-    v = i;
+    v = *index;
   }
   else if(value.typeId() == QMetaType::Bool)
     v = value.toBool() ? 1. : 0.;

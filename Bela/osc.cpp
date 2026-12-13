@@ -1,5 +1,6 @@
 #include "osc.hpp"
 #include "host.hpp"
+#include "tree_control.hpp"
 
 #include <pxs/core/tree/oscquery_server.h>
 
@@ -68,30 +69,6 @@ bool ready(int fd, short events, int timeout)
   return poll(&descriptor, 1, timeout) > 0 && (descriptor.revents & events);
 }
 
-std::vector<std::string> choices(const app::Def& def)
-{
-  std::vector<std::string> keys;
-  if(def.keys)
-  {
-    std::istringstream input{def.keys};
-    for(std::string key; std::getline(input, key, ',');)
-      keys.push_back(std::move(key));
-  }
-  return keys;
-}
-
-Value parameterValue(const app::Def& def, double value, const std::vector<std::string>& keys)
-{
-  switch(def.kind)
-  {
-    case app::Kind::Bool: return Value(value > 0.5);
-    case app::Kind::Int: return Value(int(value));
-    case app::Kind::Choice: return Value(keys.at(std::size_t(value)));
-    case app::Kind::Float: return Value(value);
-  }
-  return {};
-}
-
 void declare(pxs::tree::Tree& tree, app::Host& host, unsigned outputs,
              bool hasSample, unsigned folderSize, bool hasLive)
 {
@@ -108,38 +85,13 @@ void declare(pxs::tree::Tree& tree, app::Host& host, unsigned outputs,
   };
   for(const auto& def : app::defs)
   {
-    const auto type = def.kind == app::Kind::Float ? Type::Float
-                      : def.kind == app::Kind::Int ? Type::Int
-                      : def.kind == app::Kind::Bool ? Type::Bool : Type::Choice;
-    auto keys = choices(def);
-    auto parameter = std::make_unique<pxs::tree::Parameter>(def.address, def.label, type);
-    if(type == Type::Choice)
-      parameter->choices(keys);
-    else if(def.id == app::OutChannels)
-      parameter->range(1, outputs);
-    else if(def.id == app::FolderIndex)
-      parameter->range(0, folderSize ? folderSize - 1 : 0);
-    else if(type != Type::Bool)
-      parameter->range(def.min, def.max);
-
-    if(def.id == app::FolderIndex && !folderSize)
-      parameter->readOnly();
-
-    const double defaultValue = def.id == app::Source || def.id == app::OutChannels
-                                  ? host.get(def.id) : def.def;
-    parameter->byDefault(parameterValue(def, defaultValue, keys));
-    parameter->bind(
-        [&host, def, keys] { return parameterValue(def, host.get(def.id), keys); },
-        [&host, id = def.id, keys, sourceAvailable](const Value& value) {
-          if(const auto* key = value.get<std::string>(); !keys.empty() && key)
-          {
-            const auto match = std::find(keys.begin(), keys.end(), *key);
-            if(match != keys.end() && (id != app::Source || sourceAvailable(int(match - keys.begin()))))
-              host.set(id, match - keys.begin());
-          }
-          else if(const auto number = value.number(); id != app::Source && number && std::isfinite(*number))
-            host.set(id, *number);
-        });
+    auto parameter = app::treeControl(
+        def.id, [&host](app::P id) { return host.get(id); },
+        [&host, sourceAvailable](app::P id, double value) {
+          if(id != app::Source || sourceAvailable(int(value)))
+            host.set(id, value);
+        },
+        app::BelaLimits{outputs, folderSize});
     tree.add(std::string{"/"} + def.address, std::move(parameter)).description = def.help;
   }
 

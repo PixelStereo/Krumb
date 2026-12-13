@@ -1,5 +1,6 @@
 // A controller that is learned drives a control through the pxs runner: no hardware, the events are made here
 #include "midimap.hpp"
+#include "tree_control.hpp"
 
 #include <QCoreApplication>
 #include <QJsonObject>
@@ -27,6 +28,37 @@ static InteractionEvent cc(int number, double value)
 int main(int argc, char** argv)
 {
   QCoreApplication a(argc, argv);
+  // Same native descriptors on desktop and Bela, with Bela hardware limits.
+  std::array<double, Count> values{};
+  const auto read = [&](P id) { return values[id]; };
+  const auto write = [&](P id, double v) { values[id] = v; };
+  for(const Def& d : defs)
+  {
+    values[d.id] = d.def;
+    auto control = treeControl(d.id, read, write);
+    CHECK(control->info().type == controlType(d.kind));
+    if(d.kind == Kind::Choice)
+    {
+      CHECK(control->info().choices.size() == std::size_t(d.max + 1));
+      for(const auto& key : choiceKeys(d.id))
+      {
+        CHECK(control->setValue(pxs::core::Value(key)));
+        const auto v = control->value();
+        CHECK(v.get<std::string>() && *v.get<std::string>() == key);
+      }
+      CHECK(!choiceIndex(d.id, "unknown"));
+    }
+  }
+  CHECK(treeControl(OutChannels, read, write)->info().min == 0);
+  const BelaLimits bela{4, 0};
+  auto outputs = treeControl(OutChannels, read, write, bela);
+  CHECK(outputs->info().min == 1 && outputs->info().max == 4);
+  auto folder = treeControl(FolderIndex, read, write, bela);
+  CHECK(folder->info().access == pxs::core::tree::ParamInfo::Read);
+  CHECK(treeControl(FolderIndex, read, write, BelaLimits{4, 6})->info().max == 5);
+  auto tempo = treeControl(Tempo, read, write, bela);
+  CHECK(tempo->setNumber(123.) && values[Tempo] == 123.);
+
   double density = 1., gain = 0.5;
   int quantize = 0, triggers = 0;
   MidiMap m(MidiMap::Io{[&](P id) { return id == Density ? density : id == Quantize ? double(quantize) : gain; },

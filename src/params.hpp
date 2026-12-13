@@ -2,7 +2,13 @@
 // Every control of Granola, declared once with the ranges and defaults of the
 // original: the processor reads them, the panel draws them, OSC / OSCQuery,
 // the presets and the projects go by their addresses.
+#include <algorithm>
+#include <array>
 #include <cstddef>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace app
 {
@@ -130,4 +136,35 @@ inline constexpr Def defs[Count] = {
   {WinX, "window/x", "Tilt", "Window", Kind::Float, 0, 1, 0.5, 2, 1, nullptr, nullptr, "Where the window peaks"},
   {WinY, "window/y", "Sharpness", "Window", Kind::Float, 0, 1, 0.05, 2, 1, nullptr, nullptr, "From flat to narrow"},
 };
+
+// Parse the declared keys once, outside the audio callback.
+inline const std::vector<std::string>& choiceKeys(P id)
+{
+  static const auto keys = [] {
+    std::array<std::vector<std::string>, Count> result;
+    for(const auto& d : defs)
+    {
+      if(!d.keys)
+        continue;
+      std::string_view rest{d.keys};
+      while(!rest.empty())
+      {
+        const auto comma = rest.find(',');
+        result[d.id].emplace_back(rest.substr(0, comma));
+        rest.remove_prefix(comma == rest.npos ? rest.size() : comma + 1);
+      }
+    }
+    return result;
+  }();
+  return keys[id];
+}
+
+inline std::optional<int> choiceIndex(P id, std::string_view key)
+{
+  const auto& keys = choiceKeys(id);
+  const auto it = std::find(keys.begin(), keys.end(), key);
+  if(it == keys.end())
+    return {};
+  return int(it - keys.begin());
+}
 }
