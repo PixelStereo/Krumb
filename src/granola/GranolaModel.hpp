@@ -1070,6 +1070,9 @@ private:
   double density_at(int s) noexcept;
   //! A grain's speed at \p base, with Pitch Deviation and Reverse Chance
   float grain_rate(float base) noexcept;
+  //! Under this Pitch no grain starts: it would read at about no speed, last
+  //! for minutes and keep a voice. Those playing go on to their end.
+  static constexpr float min_pitch = 0.01f;
   //! The shortest grain, as a part of a sound of \p frames, at \p rate
   double min_duration(double rate, double frames) const noexcept;
   //! The pitch of a MIDI note, middle C at 1

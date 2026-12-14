@@ -31,9 +31,6 @@ QString MidiMap::labelOf(const QString& path)
     return QStringLiteral("Trigger");
   if(const auto id = controlOf(path))
   {
-    for(const Def& base : defs)
-      if(deviationOf(base.id) == *id)
-        return tr("%1 › %2 Spread").arg(QString::fromUtf8(base.section), QString::fromUtf8(base.label));
     return QString("%1 › %2").arg(QString::fromUtf8(defs[*id].section), QString::fromUtf8(defs[*id].label));
   }
   return path;

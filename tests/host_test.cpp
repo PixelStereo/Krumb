@@ -124,6 +124,22 @@ int main()
           "output routing must follow grains from files other than the displayed waveform");
   }
 
+  // Pitch at its lowest: the grains playing end, none starts, in any mode
+  for(const auto [keepTime, quantize] : {std::pair{1, 0}, std::pair{0, 4}})
+  {
+    Host low;
+    low.configure(48000);
+    low.setLibrary(lib);
+    low.set(KeepTime, keepTime);
+    low.set(Quantize, quantize);
+    run(low, 2, 200);
+    low.set(Rate, 0.000001);
+    run(low, 2, 200);
+    CHECK(run(low, 2, 10) < 1e-9 && low.headCount() == 0, "a grain started at about no speed");
+    low.set(Rate, 1);
+    CHECK(run(low, 2, 200) > 1., "no sound once Pitch is back");
+  }
+
   h.set(Quantize, 4); // 1/8
   h.set(QuantizeMode, 1);
   CHECK(run(h, 2, 200) > 0.1, "no sound with Quantize");

@@ -1448,7 +1448,7 @@ void Granola::operator()(tick t)
 
       const auto wanted = [this] { return midi_active ? midi_pending.any() : trigger; };
       bool voice_free = false;
-      if(wanted() && (!quantized || grid_open) && has_duration() && inputs.rate != 0.)
+      if(wanted() && (!quantized || grid_open) && has_duration() && inputs.rate >= min_pitch)
       {
         // A chord: as many as are due, each in a voice of its own; spawn()
         // counts them down, whether they could start or not

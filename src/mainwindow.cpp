@@ -377,10 +377,10 @@ public:
     {
       m_spreadField = fields.last();
       auto* spin = m_spreadField->findChild<QDoubleSpinBox*>();
-      const auto label = d.id == app::Gain ? tr("Gain deviation") : tr("Spread");
-      spin->setPrefix((d.id == app::Gain ? tr("Deviation") : label) + QLatin1Char(' '));
+      spin->setPrefix(tr("Deviation") + QLatin1Char(' '));
       spin->setObjectName("spreadValue");
-      spin->setAccessibleName(label);
+      spin->setAccessibleName(QString::fromUtf8(app::defs[app::deviationOf(d.id)].label));
+      m_spreadField->setToolTip(tr("Deviation around the value (Alt + drag the dial)"));
       const auto longest = spin->prefix() + QString::number(spin->maximum()) + spin->suffix();
       m_spreadField->setFixedWidth(std::max(88, spin->fontMetrics().horizontalAdvance(longest) + 16));
     }
@@ -490,7 +490,7 @@ void MainWindow::build()
     m_widget[id] = c;
     return c;
   };
-  // A whole number is a readout; a float is a dial, the same one with or without its spread
+  // A whole number is a readout; a float is a dial, the same one with or without its deviation
   const auto addNumber = [&](const Def& d, bool compact) {
     auto* k = new NumberBox(d.min, d.max, d.def, compact);
     k->setToolTip(d.help);
@@ -2614,7 +2614,7 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* e)
       }
       break;
     case QEvent::MouseButtonPress:
-      // A click on the name of a control puts it back to its default (Alt: its spread)
+      // A click on the name of a control puts it back to its default (Alt: its deviation)
       if(!m_learn->isChecked())
       {
         auto* me = static_cast<QMouseEvent*>(e);
