@@ -2,21 +2,16 @@
 #include "host.hpp"
 #include "tree_control.hpp"
 
-#include <pxs/core/tree/oscquery_server.h>
-
-#include <arpa/inet.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#include <pxs/core/net/loop.h>
+#include <pxs/core/net/server.h>
 
 #include <algorithm>
-#include <array>
-#include <cerrno>
-#include <chrono>
 #include <cmath>
-#include <mutex>
-#include <sstream>
-#include <system_error>
+#include <cstdio>
+#include <functional>
+#include <future>
+#include <stdexcept>
+#include <string>
 #include <thread>
 
 namespace bela
@@ -24,50 +19,8 @@ namespace bela
 namespace
 {
 namespace pxs = pxs::core;
+namespace net = pxs::net;
 using pxs::Value;
-
-class Socket
-{
-public:
-  explicit Socket(int fd) : fd{fd} {}
-  ~Socket() { if(fd >= 0) close(fd); }
-  Socket(const Socket&) = delete;
-  Socket& operator=(const Socket&) = delete;
-  int get() const { return fd; }
-
-private:
-  int fd;
-};
-
-int openSocket(int type, unsigned port)
-{
-  const int fd = socket(AF_INET, type | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-  if(fd < 0)
-    throw std::system_error(errno, std::generic_category(), "socket");
-  if(type == SOCK_STREAM)
-  {
-    const int reuse = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
-  }
-  sockaddr_in address{};
-  address.sin_family = AF_INET;
-  address.sin_port = htons(port);
-  address.sin_addr.s_addr = htonl(INADDR_ANY);
-  if(bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0
-     || (type == SOCK_STREAM && listen(fd, 8) < 0))
-  {
-    const auto error = errno;
-    close(fd);
-    throw std::system_error(error, std::generic_category(), "port " + std::to_string(port));
-  }
-  return fd;
-}
-
-bool ready(int fd, short events, int timeout)
-{
-  pollfd descriptor{fd, events, 0};
-  return poll(&descriptor, 1, timeout) > 0 && (descriptor.revents & events);
-}
 
 void declare(pxs::tree::Tree& tree, app::Host& host, unsigned outputs,
              bool hasSample, unsigned folderSize, bool hasLive)
@@ -123,124 +76,70 @@ void declare(pxs::tree::Tree& tree, app::Host& host, unsigned outputs,
     return true;
   }, "MIDI note and velocity. Velocity zero releases the note.");
 }
-
-using Clock = std::chrono::steady_clock;
-
-bool waitFor(int fd, short events, Clock::time_point deadline)
-{
-  const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
-  return left.count() > 0 && ready(fd, events, int(left.count()));
-}
-
-std::string readRequest(int fd, Clock::time_point deadline)
-{
-  std::array<char, 2048> buffer;
-  std::string request;
-  while(request.size() < 8192 && waitFor(fd, POLLIN, deadline))
-  {
-    const auto size = recv(fd, buffer.data(), buffer.size(), 0);
-    if(size <= 0)
-      break;
-    request.append(buffer.data(), size);
-    if(const auto end = request.find("\r\n\r\n"); end != request.npos && end <= 8192)
-      return request.substr(0, request.find("\r\n"));
-  }
-  return {};
-}
-
-void writeResponse(int fd, std::string_view method, const pxs::tree::HttpAnswer& answer,
-                   Clock::time_point deadline)
-{
-  std::string_view reason = "Bad Request";
-  switch(answer.status)
-  {
-    case 200: reason = "OK"; break;
-    case 204: reason = "No Content"; break;
-    case 404: reason = "Not Found"; break;
-    case 405: reason = "Method Not Allowed"; break;
-  }
-  std::string response = "HTTP/1.1 " + std::to_string(answer.status) + " " + std::string{reason}
-                         + "\r\nConnection: close\r\nContent-Type: application/json\r\n"
-                           "Access-Control-Allow-Origin: *\r\n"
-                           "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n"
-                           "Content-Length: " + std::to_string(answer.body.size()) + "\r\n\r\n";
-  if(method != "HEAD")
-    response += answer.body;
-  std::string_view pending{response};
-  while(!pending.empty() && waitFor(fd, POLLOUT, deadline))
-  {
-    const auto sent = send(fd, pending.data(), pending.size(), MSG_NOSIGNAL);
-    if(sent <= 0)
-      break;
-    pending.remove_prefix(sent);
-  }
-}
 }
 
 struct Osc::Service
 {
   Service(app::Host& host, unsigned oscPort, unsigned queryPort, unsigned outputs,
           bool hasSample, unsigned folderSize, bool hasLive)
-      : udp{openSocket(SOCK_DGRAM, oscPort)}, http{openSocket(SOCK_STREAM, queryPort)}
   {
-    declare(tree, host, outputs, hasSample, folderSize, hasLive);
-    info.name = "Krumb Bela";
-    info.oscPort = oscPort;
-    receive = std::jthread([this](std::stop_token stop) { receiveOsc(stop); });
-    query = std::jthread([this](std::stop_token stop) { serveQuery(stop); });
-  }
-
-  void receiveOsc(std::stop_token stop)
-  {
-    std::array<uint8_t, 65536> packet;
-    while(!stop.stop_requested())
-    {
-      if(!ready(udp.get(), POLLIN, 50))
-        continue;
-      const auto bytes = recv(udp.get(), packet.data(), packet.size(), 0);
-      if(bytes <= 0)
-        continue;
-      std::vector<pxs::osc::Message> messages;
-      if(pxs::osc::decode(packet.data(), bytes, messages))
+    std::promise<void> started;
+    auto ready = started.get_future();
+    thread = std::thread([=, &host, this, started = std::move(started)]() mutable {
+      bool reported = false;
+      try
       {
-        const std::lock_guard lock{treeLock};
-        for(auto& message : messages)
-        {
-          if(message.address.starts_with("/krumb/"))
-            message.address.erase(0, 6);
-          tree.apply(message);
-        }
+        // A tree belongs to the thread that made it: the network is built,
+        // served and destroyed here.
+        net::Loop loop;
+        pxs::tree::Tree tree;
+        declare(tree, host, outputs, hasSample, folderSize, hasLive);
+        net::OscService service{loop, tree, "Krumb Bela"};
+        service.log = [](const std::string& text) { fprintf(stderr, "Krumb: %s\n", text.c_str()); };
+
+        net::ServiceOptions options;
+        options.oscPort = oscPort;
+        options.httpPort = queryPort;
+        options.bindAddress = "0.0.0.0";
+        // A taken port is replaced by a free one; krumb.conf asks for these.
+        if(!service.start(options) || service.oscPort() != oscPort || service.httpPort() != queryPort)
+          throw std::runtime_error("cannot listen on the OSC and OSCQuery ports");
+
+        // Posted: it also stops a loop which has not reached run() yet, and
+        // is dropped once the loop is gone.
+        quit = [post = loop.poster(), &loop] { post([&loop] { loop.stop(); }); };
+        reported = true;
+        started.set_value();
+        loop.run();
       }
+      catch(const std::exception& error)
+      {
+        if(reported)
+          fprintf(stderr, "Krumb: network stopped: %s\n", error.what());
+        else
+          started.set_exception(std::current_exception());
+      }
+    });
+
+    try
+    {
+      ready.get();
+    }
+    catch(...)
+    {
+      thread.join();
+      throw;
     }
   }
 
-  void serveQuery(std::stop_token stop)
+  ~Service()
   {
-    while(!stop.stop_requested())
-    {
-      if(!ready(http.get(), POLLIN, 50))
-        continue;
-      const Socket client{accept4(http.get(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC)};
-      if(client.get() < 0)
-        continue;
-      const auto deadline = Clock::now() + std::chrono::seconds{1};
-      std::istringstream line{readRequest(client.get(), deadline)};
-      std::string method, target, version;
-      pxs::tree::HttpAnswer answer{400, {}};
-      if(line >> method >> target >> version && (version == "HTTP/1.0" || version == "HTTP/1.1"))
-      {
-        const std::lock_guard lock{treeLock};
-        answer = pxs::tree::answerRequest(tree, info, method, target);
-      }
-      writeResponse(client.get(), method, answer, deadline);
-    }
+    quit();
+    thread.join();
   }
 
-  Socket udp, http;
-  pxs::tree::Tree tree;
-  pxs::tree::ServerInfo info;
-  std::mutex treeLock;
-  std::jthread receive, query;
+  std::function<void()> quit;
+  std::thread thread;
 };
 
 Osc::Osc(app::Host& host, unsigned oscPort, unsigned queryPort, unsigned outputs,
