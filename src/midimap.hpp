@@ -10,6 +10,16 @@
 
 namespace app
 {
+using pxs::ParamInfo;
+using pxs::interaction::Interaction;
+using pxs::interaction::InteractionEvent;
+using pxs::interaction::InteractionHost;
+using pxs::interaction::InteractionRunner;
+using pxs::interaction::InteractionSource;
+using InteractionStage = pxs::core::interaction::Stage; // one filter of a chain
+using pxs::interaction::InteractionTelemetry;
+using pxs::interaction::Takeover;
+
 //! A MIDI controller on a control, as pxs does it everywhere: an interaction of the pxs-core runner (a MIDI source, its chain of
 //! filters, the control as target), learned from the first controller that is moved. The runner is stepped by the window's timer,
 //! the controls are written through `write` on that thread.

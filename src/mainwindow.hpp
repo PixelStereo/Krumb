@@ -7,9 +7,9 @@
 
 #include <pxs/FilterEditor.h>
 #include <pxs/Midi.h>
-#include <pxs/OscService.h>
+#include <pxs/App.h>
 #include <pxs/PresetView.h>
-#include <pxs/core/tree/tree.h>
+#include <pxs/core/tree/model.h>
 #include <pxs/core/tree/preset.h>
 
 #include <QComboBox>
@@ -118,7 +118,8 @@ private:
   void setProjectPath(const QString& dir);
   void note(int n, int velocity); // velocity 0: off; this thread
 
-  BelaRemote m_remote{this};
+  pxs::App m_app{"Krumb"}; // the tree, the network (OSC, OSCQuery, mDNS) and the loop that runs them: first, the rest uses them
+  BelaRemote m_remote{m_app.core().loop(), this};
   std::atomic_bool m_forward_midi{false};
   QAction* m_connect_bela{};
   QAction* m_use_local{};
@@ -148,8 +149,7 @@ private:
   QMutex m_midi_lock;
   std::unique_ptr<MidiMap> m_map;
   SoundLoader m_loader;
-  pxs::core::tree::Tree m_tree;
-  std::unique_ptr<pxs::OscService> m_osc;
+  pxs::core::tree::Tree& m_tree{m_app.tree()};
   std::shared_ptr<Library> m_lib = std::make_shared<Library>();
   QString m_project;
   QString m_missing_file, m_missing_folder, m_missing_capture;
