@@ -1,7 +1,8 @@
 #pragma once
 #include "params.hpp"
 
-#include <pxs/InteractionRunner.h>
+#include <pxs/core/interaction/describe.h>
+#include <pxs/core/interaction/runner.h>
 #include <pxs/Midi.h>
 
 #include <QObject>
@@ -10,20 +11,18 @@
 
 namespace app
 {
-using pxs::ParamInfo;
-using pxs::interaction::Interaction;
-using pxs::interaction::InteractionEvent;
-using pxs::interaction::InteractionHost;
-using pxs::interaction::InteractionRunner;
-using pxs::interaction::InteractionSource;
+using pxs::core::interaction::Interaction;
+using InteractionEvent = pxs::core::interaction::Event;
+using pxs::core::interaction::Runner;
+using InteractionSource = pxs::core::interaction::Source;
 using InteractionStage = pxs::core::interaction::Stage; // one filter of a chain
-using pxs::interaction::InteractionTelemetry;
-using pxs::interaction::Takeover;
+using InteractionTelemetry = pxs::core::interaction::Telemetry;
+using pxs::core::interaction::Takeover;
 
 //! A MIDI controller on a control, as pxs does it everywhere: an interaction of the pxs-core runner (a MIDI source, its chain of
 //! filters, the control as target), learned from the first controller that is moved. The runner is stepped by the window's timer,
 //! the controls are written through `write` on that thread.
-class MidiMap : public QObject, private InteractionHost
+class MidiMap : public QObject, private pxs::core::interaction::Host
 {
   Q_OBJECT
 public:
@@ -67,7 +66,7 @@ public:
 
   QJsonObject toJson() const;
   bool load(const QJsonObject& doc, QString* error); // all of it or nothing
-  InteractionRunner& runner() { return m_runner; }
+  Runner& runner() { return m_runner; }
 
 signals:
   void changed();               // the mapping list was replaced or resized
@@ -75,12 +74,12 @@ signals:
   void learnedAs(quint64 id);   // a controller was learned
 
 private:
-  bool parameterInfo(quint64 holder, const QString& path, ParamInfo* info) const override;
-  bool readNumber(quint64 holder, const QString& path, double* value) const override;
-  bool writeValue(quint64 holder, const QString& path, const QVariant& value) override;
+  bool info(std::uint64_t holder, const std::string& path, pxs::core::interaction::Info* out) const override;
+  bool read(std::uint64_t holder, const std::string& path, double* value) const override;
+  bool write(std::uint64_t holder, const std::string& path, const pxs::core::Value& value) override;
 
   Io m_io;
-  InteractionRunner m_runner;
+  Runner m_runner;
   pxs::midi::Inputs m_inputs;
   std::function<void(const InteractionEvent&)> m_thru;
   QString m_pending;

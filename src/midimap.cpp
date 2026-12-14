@@ -79,7 +79,7 @@ void MidiMap::tick(double dt)
   Interaction it;
   it.source = InteractionSource::Midi;
   pxs::midi::learn(it, heard.front());
-  it.name = pxs::interaction::interactionLabel(it).toStdString();
+  it.name = pxs::core::interaction::label(it);
   it.holder = 0;
   it.path = m_pending.toStdString();
   it.takeover = Takeover::Jump;
@@ -92,7 +92,7 @@ void MidiMap::tick(double dt)
     else if(d.kind == Kind::Choice)
       it.filters.push_back(InteractionStage::remap(0, 1, 0, int(choiceKeys(d.id).size()) - 1));
   }
-  m_runner.configureTarget(it, 0, m_pending);
+  m_runner.configureTarget(it, 0, m_pending.toStdString());
   const quint64 id = m_runner.addInteraction(it);
   disarm();
   emit learnedAs(id);
@@ -163,7 +163,7 @@ bool MidiMap::telemetry(quint64 id, InteractionTelemetry* out) const
   return false;
 }
 
-QJsonObject MidiMap::toJson() const { return QJsonDocument::fromJson(m_runner.toJson()).object(); }
+QJsonObject MidiMap::toJson() const { return QJsonDocument::fromJson(QByteArray::fromStdString(m_runner.toJson())).object(); }
 
 bool MidiMap::load(const QJsonObject& doc, QString* error)
 {
@@ -171,49 +171,47 @@ bool MidiMap::load(const QJsonObject& doc, QString* error)
   for(const char* key : {"interactions", "interaction_groups", "interaction_graph"})
     if(doc.contains(QLatin1String(key)))
       only[QLatin1String(key)] = doc.value(QLatin1String(key));
-  if(!m_runner.load(QJsonDocument(only).toJson(QJsonDocument::Compact), error))
+  std::string why;
+  if(!m_runner.load(QJsonDocument(only).toJson(QJsonDocument::Compact).toStdString(), &why))
+  {
+    if(error)
+      *error = QString::fromStdString(why);
     return false;
+  }
   emit changed();
   return true;
 }
 
 // ---- the host of the runner: a control is its dial. The dials of Krumb bend their range (value = min + range * n^skew), and a
 // controller goes through the dial, so that the middle of a fader is the middle of the dial
-bool MidiMap::parameterInfo(quint64 holder, const QString& path, ParamInfo* info) const
+bool MidiMap::info(std::uint64_t holder, const std::string& path, pxs::core::interaction::Info* out) const
 {
+  using Info = pxs::core::interaction::Info;
   if(holder != 0)
     return false;
-  ParamInfo i;
-  i.path = path;
-  if(path == triggerPath())
+  Info i;
+  if(QString::fromStdString(path) == triggerPath())
   {
-    i.label = QStringLiteral("Trigger");
-    i.type = ParamInfo::Type::Trigger;
-    i.action = true;
-    *info = i;
+    i.type = Info::Type::Trigger;
+    *out = i;
     return true;
   }
-  const auto id = controlOf(path);
+  const auto id = controlOf(QString::fromStdString(path));
   if(!id)
     return false;
   const Def& d = defs[*id];
-  i.label = QString::fromUtf8(d.label);
-  i.type = controlType(d.kind);
-  i.ramp = i.isNumber() ? ParamInfo::Ramp::Linear : ParamInfo::Ramp::Cut;
-  i.min = i.lo = d.min;
-  i.max = i.hi = d.max;
+  i.type = Info::Type(int(controlType(d.kind)));
+  i.min = d.min;
+  i.max = d.max;
   i.step = d.kind == Kind::Float ? (d.max - d.min) / 100. : 1.;
-  i.defaultValue = d.def;
-  i.animatable = i.isNumber();
-  for(const auto& key : choiceKeys(d.id))
-    i.choices.append(QString::fromStdString(key));
-  *info = i;
+  i.choices = choiceKeys(d.id);
+  *out = i;
   return true;
 }
 
-bool MidiMap::readNumber(quint64 holder, const QString& path, double* value) const
+bool MidiMap::read(std::uint64_t holder, const std::string& path, double* value) const
 {
-  const auto id = holder == 0 ? controlOf(path) : std::nullopt;
+  const auto id = holder == 0 ? controlOf(QString::fromStdString(path)) : std::nullopt;
   if(!id)
     return false;
   const Def& d = defs[*id];
@@ -228,32 +226,32 @@ bool MidiMap::readNumber(quint64 holder, const QString& path, double* value) con
   return true;
 }
 
-bool MidiMap::writeValue(quint64 holder, const QString& path, const QVariant& value)
+bool MidiMap::write(std::uint64_t holder, const std::string& path, const pxs::core::Value& value)
 {
   if(holder != 0)
     return false;
-  if(path == triggerPath())
+  if(QString::fromStdString(path) == triggerPath())
   {
     m_io.trigger();
     return true;
   }
-  const auto id = controlOf(path);
+  const auto id = controlOf(QString::fromStdString(path));
   if(!id)
     return false;
   const Def& d = defs[*id];
   double v = 0.;
-  if(value.typeId() == QMetaType::QString) // a choice, by its key
+  if(const std::string* key = value.get<std::string>()) // a choice, by its key
   {
-    const auto index = choiceIndex(d.id, value.toString().toStdString());
+    const auto index = choiceIndex(d.id, *key);
     if(!index)
       return false;
     v = *index;
   }
-  else if(value.typeId() == QMetaType::Bool)
-    v = value.toBool() ? 1. : 0.;
-  else if(value.isValid())
+  else if(const bool* on = value.get<bool>())
+    v = *on ? 1. : 0.;
+  else if(!value.isNil())
   {
-    v = value.toDouble();
+    v = value.number().value_or(0.);
     if(d.kind == Kind::Float && d.skew != 1. && d.max > d.min)
     {
       const double n = std::clamp((v - d.min) / (d.max - d.min), 0., 1.);
