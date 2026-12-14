@@ -1684,7 +1684,7 @@ void MainWindow::applicationSettings()
   {
     midi = new QComboBox;
     midi->addItem(tr("None"), QString{});
-    for(const auto& n : pxs::midi::inputNames())
+    for(const QString& n : pxs::midi::qtNames(pxs::midi::inputNames()))
       midi->addItem(n, n);
     if(!m_midi_name.isEmpty() && midi->findData(m_midi_name) < 0)
       midi->addItem(tr("%1 (unavailable)").arg(m_midi_name), m_midi_name);
