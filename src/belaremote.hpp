@@ -50,7 +50,7 @@ private:
     unsigned writes{};
   };
 
-  void apply(const pxs::oscquery::RemoteTree& tree, const std::array<Control, Count>& before);
+  void apply(const pxs::core::oscquery::RemoteTree& tree, const std::array<Control, Count>& before);
   void poll();
   QString address(const char* parameter) const { return m_prefix + QString::fromLatin1(parameter); }
 
