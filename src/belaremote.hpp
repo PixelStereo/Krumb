@@ -4,7 +4,9 @@
 
 #include <pxs/Client.h>
 
+#include <QNetworkAccessManager>
 #include <QPointer>
+#include <QTimer>
 #include <QUrl>
 
 #include <array>
@@ -20,7 +22,7 @@ class BelaRemote : public QObject
   Q_OBJECT
 
 public:
-  explicit BelaRemote(QObject* parent);
+  BelaRemote(pxs::core::net::Loop& loop, QObject* parent);
   void open(const QUrl& endpoint);
   void close();
 

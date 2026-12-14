@@ -19,7 +19,7 @@ static InteractionEvent cc(int number, double value)
   e.source = InteractionSource::Midi;
   e.port = "test";
   e.channel = 1;
-  e.message = MidiMessageKind::ControlChange;
+  e.message = pxs::interaction::MidiMessageKind::ControlChange;
   e.number = number;
   e.value = value;
   return e;

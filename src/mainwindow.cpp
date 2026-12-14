@@ -194,15 +194,6 @@ MainWindow::MainWindow()
   setAcceptDrops(true);
 
   m_audio = std::make_unique<AudioOutput>(m_host);
-  m_osc = std::make_unique<pxs::OscService>(&m_tree, "Krumb", this);
-  connect(m_osc.get(), &pxs::OscService::messageReceived, this, [this](const osc::Message& message, int accepted) {
-    if(accepted == 0 && message.address.startsWith(QStringLiteral("/krumb/")))
-    {
-      auto legacy = pxs::convert::toCore(message);
-      legacy.address.erase(0, 6);
-      m_tree.apply(legacy);
-    }
-  });
   m_map = std::make_unique<MidiMap>(MidiMap::Io{
       [this](P id) { return value(id); },
       [this](P id, double v) { set(id, v, From::Mapping); },
@@ -218,8 +209,8 @@ MainWindow::MainWindow()
   setLibrary(m_lib);
   openMidi();
 
-  if(m_osc->start(0, 0))
-    m_osc_status->setText(tr("OSC %1 · OSCQuery %2").arg(m_osc->oscPort()).arg(m_osc->httpPort()));
+  if(m_app.serve())
+    m_osc_status->setText(tr("OSC %1 · OSCQuery %2").arg(m_app.oscPort()).arg(m_app.httpPort()));
 
   connect(&m_input, &AudioInput::interrupted, this, [this] {
     const auto error = m_input.error();
@@ -339,7 +330,6 @@ MainWindow::~MainWindow()
   qApp->removeEventFilter(this);
   m_map->setWanted(false);
   m_remote.close();
-  m_osc->stop();
   m_audio->stop();
 }
 
@@ -377,7 +367,7 @@ public:
     setSpreadEnabled(withSpread);
 
     // Keep the number fields centred on the dial, including while editing.
-    const auto fields = findChildren<SliderField*>(Qt::FindDirectChildrenOnly);
+    const auto fields = findChildren<pxs::SliderField*>(Qt::FindDirectChildrenOnly);
     for(auto* field : fields)
     {
       field->setCompact(true);
@@ -406,7 +396,7 @@ public:
   QSize sizeHint() const override { return layout()->sizeHint(); }
 
 private:
-  SliderField* m_spreadField{};
+  pxs::SliderField* m_spreadField{};
 };
 
 QFrame* frame(const char* name)
@@ -559,17 +549,22 @@ void MainWindow::build()
   for(const auto item : savedScopes)
   {
     const auto scope = item.toObject();
-    pxs::presetview::CustomScope saved{scope.value("id").toString(), scope.value("name").toString(), {}};
+    pxs::presetview::CustomScope saved{scope.value("id").toString().toStdString(), scope.value("name").toString().toStdString(), {}};
     for(const auto path : scope.value("paths").toArray())
-      saved.paths.append(path.toString());
-    if(!saved.id.isEmpty() && !saved.name.isEmpty())
+      saved.paths.push_back(path.toString().toStdString());
+    if(!saved.id.empty() && !saved.name.empty())
       customScopes.push_back(std::move(saved));
   }
   m_presets->setCustomScopes(std::move(customScopes));
   connect(m_presets, &pxs::presetview::PresetView::customScopesChanged, this, [this] {
     QJsonArray scopes;
     for(const auto& scope : m_presets->customScopes())
-      scopes.append(QJsonObject{{"id", scope.id}, {"name", scope.name}, {"paths", QJsonArray::fromStringList(scope.paths)}});
+    {
+      QJsonArray paths;
+      for(const auto& path : scope.paths)
+        paths.append(QString::fromStdString(path));
+      scopes.append(QJsonObject{{"id", QString::fromStdString(scope.id)}, {"name", QString::fromStdString(scope.name)}, {"paths", paths}});
+    }
     QSettings().setValue("presets/customScopes", QJsonDocument(scopes).toJson(QJsonDocument::Compact));
   });
   if(auto* fields = m_presets->inspector()->findChild<QTreeWidget*>())
@@ -813,7 +808,7 @@ void MainWindow::build()
       for(const P id : {WinX, WinY})
       {
         const auto& d = defs[id];
-        auto* field = new SliderField;
+        auto* field = new pxs::SliderField;
         field->setAccessibleName(tr(d.label));
         field->setDecimals(d.decimals);
         field->setRange(d.min, d.max);
@@ -821,7 +816,7 @@ void MainWindow::build()
         field->setValue(d.def);
         field->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         field->setToolTip(tr(d.help));
-        connect(field, &SliderField::valueEdited, this, [this, id](double v) { set(id, v, From::Panel); });
+        connect(field, &pxs::SliderField::valueEdited, this, [this, id](double v) { set(id, v, From::Panel); });
         m_refresh[id] = [field](double v) { field->setValue(v); };
         m_widget[id] = field;
         windowValues->addWidget(captioned(field, tr(d.label), id, Qt::Alignment{}), 1);
@@ -1584,11 +1579,11 @@ void MainWindow::openMidi()
 
 void MainWindow::onMidiEvent(const InteractionEvent& e)
 {
-  if(e.source != InteractionSource::Midi || e.message != MidiMessageKind::Note)
+  if(e.source != InteractionSource::Midi || e.message != pxs::interaction::MidiMessageKind::Note)
     return;
   {
     QMutexLocker lock(&m_midi_lock);
-    if(m_midi_name.isEmpty() || e.port != m_midi_name)
+    if(m_midi_name.isEmpty() || QString::fromStdString(e.port) != m_midi_name)
       return;
   }
   if(m_map->claims(e)) // a pad that is mapped to a control is that control's, not a note
@@ -2493,10 +2488,10 @@ void MainWindow::refreshMidiList()
   int select = -1;
   for(const Interaction& it : m_map->list())
   {
-    auto* item = new QListWidgetItem(QString("%1  →  %2").arg(it.label(), MidiMap::labelOf(it.param)));
+    auto* item = new QListWidgetItem(QString("%1  →  %2").arg(pxs::interaction::interactionLabel(it), MidiMap::labelOf(QString::fromStdString(it.path))));
     item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
     item->setCheckState(it.enabled ? Qt::Checked : Qt::Unchecked);
-    item->setData(Qt::UserRole, it.id);
+    item->setData(Qt::UserRole, qulonglong(it.id));
     m_map_list->addItem(item);
     if(it.id == m_map_selected)
       select = m_map_list->count() - 1;
@@ -2526,12 +2521,12 @@ void MainWindow::showMidiSelection()
     if(it.id == m_map_selected)
     {
       pxs::filterview::Signal sig;
-      sig.title = it.label();
+      sig.title = pxs::interaction::interactionLabel(it);
       sig.tooltip = tr("What the controller sends, from 0 to 1");
       sig.lo = 0;
       sig.hi = 1;
       sig.text = [](double v) { return QString::number(v, 'f', 2); };
-      if(const auto id = MidiMap::controlOf(it.param))
+      if(const auto id = MidiMap::controlOf(QString::fromStdString(it.path)))
         if(defs[*id].kind == Kind::Float)
         {
           sig.targetLo = defs[*id].min;

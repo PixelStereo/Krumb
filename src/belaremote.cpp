@@ -17,8 +17,9 @@ QString rootFor(const pxs::oscquery::RemoteTree& tree)
 }
 }
 
-BelaRemote::BelaRemote(QObject* parent)
+BelaRemote::BelaRemote(pxs::core::net::Loop& loop, QObject* parent)
     : QObject{parent}
+    , m_client{loop}
 {
   m_timer.setInterval(750);
   connect(&m_timer, &QTimer::timeout, this, &BelaRemote::poll);

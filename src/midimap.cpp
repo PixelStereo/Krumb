@@ -74,14 +74,14 @@ void MidiMap::tick(double dt)
     return;
   // One controller for a control: the one it had goes
   for(const Interaction& it : m_runner.interactions())
-    if(it.param == m_pending)
+    if(it.holder == 0 && it.path == m_pending.toStdString())
       m_runner.removeInteraction(it.id);
   Interaction it;
   it.source = InteractionSource::Midi;
   pxs::midi::learn(it, heard.front());
-  it.name = it.label();
-  it.layer = 0;
-  it.param = m_pending;
+  it.name = pxs::interaction::interactionLabel(it).toStdString();
+  it.holder = 0;
+  it.path = m_pending.toStdString();
   it.takeover = Takeover::Jump;
   // What the controller gives, 0 to 1, as the control takes it: a Remap over its range, which the filters then edit
   if(const auto id = controlOf(m_pending))
