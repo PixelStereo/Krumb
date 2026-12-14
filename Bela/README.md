@@ -31,7 +31,7 @@ chemin de l'installation peuvent varier selon votre configuration.
 
 ```sh
 cd /root/Bela
-make PROJECT=KrumbBela COMPILER=gcc 'CPPFLAGS=-std=c++20 -pthread -Iprojects/KrumbBela/src -Iprojects/KrumbBela/src/compat -Iprojects/KrumbBela/src/granola -Iprojects/KrumbBela/src/pxs-faust/src -Iprojects/KrumbBela/src/pxs-faust/include -Iprojects/KrumbBela/pxs-core/include -Iprojects/KrumbBela/pxs-core/third_party' LDLIBS=-lsndfile run
+make PROJECT=KrumbBela COMPILER=gcc 'CPPFLAGS=-std=c++20 -pthread -Iprojects/KrumbBela/src -Iprojects/KrumbBela/src/compat -Iprojects/KrumbBela/src/granola -Iprojects/KrumbBela/src/pxs-faust/src -Iprojects/KrumbBela/src/pxs-faust/include -Iprojects/KrumbBela/pxs-core/include -Iprojects/KrumbBela/pxs-core/src -Iprojects/KrumbBela/pxs-core/third_party' LDLIBS=-lsndfile run
 ```
 
 ## Bruit et entrée audio
@@ -47,7 +47,7 @@ repérez le port MIDI avec `amidi -l`, renseignez `midi` dans `krumb.conf` et
 décommentez `play/continuous = 0` et `play/on_midi = triggerpitch`.
 Branchez le clavier avant de lancer le projet.
 
-Les paramètres reprennent les adresses de Krumb, avec ou sans la barre oblique initiale. Les anciens fichiers avec le préfixe `/krumb/` restent lisibles. Les choix acceptent leur clé textuelle ou leur indice à partir de
+Les paramètres reprennent les adresses de Krumb, avec ou sans la barre oblique initiale. Les choix acceptent leur clé textuelle ou leur indice à partir de
 zéro. Les booléens prennent `0` ou `1`. Les valeurs et leurs plages sont
 définies dans [params.hpp](../src/params.hpp). Redémarrez le projet après une
 modification du fichier. `output/outputs` peut aller de 1 au nombre de sorties
@@ -72,7 +72,8 @@ charge de votre patch.
 Envoyez les commandes OSC à `bela.local:9000` en UDP. Dans un client OSCQuery,
 ajoutez manuellement `http://bela.local:9001` ou l’adresse IP de votre carte.
 Les deux ports se règlent dans `krumb.conf` avec `osc_port` et
-`oscquery_port`. Réglez les deux à `0` pour désactiver le réseau de Krumb.
+`oscquery_port`. Krumb ne démarre pas si l'un d'eux est déjà pris. Réglez les
+deux à `0` pour désactiver le réseau de Krumb.
 
 | Adresse OSC | Arguments |
 | --- | --- |
@@ -82,9 +83,10 @@ Les deux ports se règlent dans `krumb.conf` avec `osc_port` et
 | `/play/trigger` | aucun argument, ou `N` |
 | `/midi/note` | `i i`, note et vélocité (0 relâche la note) |
 
-Les anciennes adresses OSC préfixées par `/krumb/` restent acceptées en entrée. OSCQuery publie
-l’arborescence, les valeurs courantes, les types, les plages et les choix.
-Les lectures se font en HTTP, sans abonnement WebSocket. Testez depuis
+OSCQuery publie l’arborescence, les valeurs courantes, les types, les plages
+et les choix. Les lectures se font en HTTP ; un client peut aussi ouvrir un
+WebSocket sur le même port et suivre des paramètres avec `LISTEN`. Les niveaux
+de sortie (`/meters/output/…`) ne sont pas poussés : lisez-les en HTTP. Testez depuis
 l’ordinateur qui contrôle Bela.
 
 ```sh
@@ -93,8 +95,8 @@ curl 'http://bela.local:9001/play/density?VALUE'
 ```
 
 Bela écoute en IPv4 sur ses interfaces réseau. Utilisez un réseau de confiance.
-Si Avahi est installé, vous pouvez annoncer le serveur depuis un terminal de
-la carte avec `avahi-publish-service "Krumb Bela" _oscjson._tcp 9001`.
+Le serveur s'annonce en mDNS sous le nom « Krumb Bela » (`_oscjson._tcp` et
+`_osc._udp`).
 
 ## Piloter Bela depuis Krumb
 

@@ -140,9 +140,7 @@ void configure(BelaContext* context)
       else
       {
         std::string_view address{key};
-        if(address.starts_with("/krumb/"))
-          address.remove_prefix(7);
-        else if(address.starts_with('/'))
+        if(address.starts_with('/'))
           address.remove_prefix(1);
         const auto* def = std::find_if(std::begin(app::defs), std::end(app::defs),
                                       [&](const app::Def& item) { return address == item.address; });

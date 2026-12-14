@@ -8,8 +8,8 @@ if [[ $# -lt 1 || $# -gt 2 || -z $1 ]]; then
 fi
 
 core=${2:-"$root/third_party/pxs-qt/third_party/pxs-core"}
-if [[ ! -f "$core/src/tree_oscquery_server.cpp" ]]; then
-  echo "pxs-core is missing. Run git submodule update --init --recursive or pass its v0.25.0 checkout." >&2
+if [[ ! -f "$core/src/oscquery_server.cpp" ]]; then
+  echo "pxs-core is missing. Run git submodule update --init --recursive or pass a checkout of the pinned commit." >&2
   exit 1
 fi
 
@@ -24,9 +24,15 @@ cp -R -- "$root/src/"{compat,granola} "$1/src/"
 mkdir -p -- "$1/src/pxs-faust"
 cp -R -- "$root/third_party/pxs-faust/"{src,include,FAUST-LICENSE.txt,STK-LICENSE.md} "$1/src/pxs-faust/"
 
-mkdir -p -- "$1/pxs-core/"{src,include/pxs/core,third_party/nlohmann}
+# Only what the network side links: Bela builds every .cpp of the project.
+mkdir -p -- "$1/pxs-core/"{src/detail,src/net,include/pxs/core,third_party/nlohmann}
 cp -- "$core/LICENSE" "$1/pxs-core/"
-cp -- "$core/src/"{osc_codec,tree,tree_parameter,tree_osc_bridge,tree_oscquery,tree_oscquery_server,value}.cpp "$1/pxs-core/src/"
+cp -- "$core/src/"{value,osc_codec,osc_names}.cpp "$1/pxs-core/src/"
+cp -- "$core/src/"{tree,tree_structure,tree_bind,tree_dispatch,tree_osc_bridge,tree_parameter,tree_parameter_binding}.cpp "$1/pxs-core/src/"
+cp -- "$core/src/"{oscquery_description,oscquery_answer,oscquery_remote,oscquery_server,websocket_frame,mdns}.cpp "$1/pxs-core/src/"
+cp -- "$core/src/"{tree_path.h,tree_value_json.h,json_bounded.h} "$1/pxs-core/src/"
+cp -- "$core/src/detail/"{sha1,base64}.{cpp,h} "$core/src/detail/"{text,http_head}.h "$1/pxs-core/src/detail/"
+cp -- "$core/src/net/"{loop,server,discovery}.cpp "$core/src/net/socket.h" "$1/pxs-core/src/net/"
 cp -- "$core/include/pxs/core/value.h" "$1/pxs-core/include/pxs/core/"
-cp -R -- "$core/include/pxs/core/"{osc,feed,tree} "$1/pxs-core/include/pxs/core/"
+cp -R -- "$core/include/pxs/core/"{feed,mdns,net,osc,oscquery,tree,websocket} "$1/pxs-core/include/pxs/core/"
 cp -- "$core/third_party/nlohmann/json.hpp" "$1/pxs-core/third_party/nlohmann/"
