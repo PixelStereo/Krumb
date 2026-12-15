@@ -9,13 +9,8 @@
 
 namespace app
 {
-namespace
-{
-const QString root = QStringLiteral("krumb/");
-}
-
-QString MidiMap::pathOf(P id) { return root + QString::fromUtf8(defs[id].address); }
-QString MidiMap::triggerPath() { return root + QStringLiteral("play/trigger"); }
+QString MidiMap::pathOf(P id) { return QLatin1Char('/') + QString::fromUtf8(defs[id].address); }
+QString MidiMap::triggerPath() { return QStringLiteral("/play/trigger"); }
 
 std::optional<P> MidiMap::controlOf(const QString& path)
 {

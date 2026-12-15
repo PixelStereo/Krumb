@@ -9,14 +9,6 @@
 
 namespace app
 {
-namespace
-{
-QString rootFor(const pxs::core::oscquery::RemoteTree& tree)
-{
-  return tree.find("/play/density") ? QStringLiteral("/") : QStringLiteral("/krumb/");
-}
-}
-
 BelaRemote::BelaRemote(pxs::core::net::Loop& loop, QObject* parent)
     : QObject{parent}
     , m_client{loop}
@@ -34,7 +26,6 @@ BelaRemote::BelaRemote(pxs::core::net::Loop& loop, QObject* parent)
   });
   connect(&m_client, &pxs::oscquery::Client::ready, this, [this] {
     const auto& tree = m_client.tree();
-    m_prefix = rootFor(tree);
     if(!m_client.oscPort() || !tree.find(address(defs[Density].address).toStdString()) || !tree.find(address("play/trigger").toStdString()))
     {
       emit failed(tr("This OSCQuery endpoint does not expose a Krumb engine."));
@@ -122,7 +113,7 @@ void BelaRemote::apply(const pxs::core::oscquery::RemoteTree& tree, const std::a
   m_output_peaks.clear();
   for(int output = 1; output <= 64; ++output)
   {
-    const auto* node = tree.find((m_prefix + QStringLiteral("meters/output/%1").arg(output)).toStdString());
+    const auto* node = tree.find(QStringLiteral("/meters/output/%1").arg(output).toStdString());
     if(!node || node->value.empty())
       break;
     m_output_peaks.push_back(float(std::clamp(node->value.at(0).number().value_or(0.), 0., 128.)));
@@ -187,8 +178,6 @@ void BelaRemote::poll()
     reply->deleteLater();
     pxs::core::oscquery::RemoteTree tree;
     const bool loaded = reply->error() == QNetworkReply::NoError && tree.load(reply->readAll().toStdString());
-    if(loaded)
-      m_prefix = rootFor(tree);
     const bool online = loaded && tree.find(address(defs[Density].address).toStdString());
     if(online)
       apply(tree, before);
