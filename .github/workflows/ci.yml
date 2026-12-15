@@ -1,0 +1,38 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Bela/export.sh lists the pxs-core sources one by one: only a link finds a missing one.
+  # Stand-ins in tests/bela_stubs replace Bela itself.
+  bela:
+    name: Bela export (GCC)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsndfile1-dev
+      - name: Export, compile and link
+        shell: bash
+        run: |
+          set -euo pipefail
+          project="$RUNNER_TEMP/KrumbBela"
+          bash Bela/export.sh "$project"
+          # The flags of the make line that Bela/README.md tells users to run
+          flags=$(sed -n "s/^make PROJECT=KrumbBela .*'CPPFLAGS=\([^']*\)'.*/\1/p" Bela/README.md)
+          test -n "$flags"
+          read -ra flags <<< "${flags//projects\/KrumbBela/$project}"
+          mapfile -t sources < <(find "$project" -name '*.cpp' | sort)
+          g++ --version
+          g++ "${flags[@]}" -Itests/bela_stubs "${sources[@]}" tests/bela_stubs/main.cpp \
+            -o "$RUNNER_TEMP/krumb-bela" -pthread -lsndfile
