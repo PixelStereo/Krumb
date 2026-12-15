@@ -1289,7 +1289,7 @@ void MainWindow::declare()
     trigger();
     return true;
   }, "Plays one grain");
-  // /krumb/midi/note <note> <velocity>: velocity 0 is a note off
+  // /midi/note <note> <velocity>: velocity 0 is a note off
   m_tree.addAction("/midi/note", "ii", [this](const pxs::core::ValueList& a) {
     if(a.size() < 2)
       return false;

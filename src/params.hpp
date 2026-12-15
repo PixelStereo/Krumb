@@ -53,7 +53,7 @@ constexpr P deviationOf(P id)
 struct Def
 {
   P id;
-  const char* address;  // under /krumb
+  const char* address;  // without the leading /
   const char* label;
   const char* section;  // Sound, Play, Grain, Pitch, Output, Window
   Kind kind;
