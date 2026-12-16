@@ -33,6 +33,6 @@ cp -- "$core/src/"{oscquery_description,oscquery_answer,oscquery_remote,oscquery
 cp -- "$core/src/"{tree_path.h,tree_value_json.h,json_bounded.h} "$1/pxs-core/src/"
 cp -- "$core/src/detail/"{sha1,base64}.{cpp,h} "$core/src/detail/"{text,http_head}.h "$1/pxs-core/src/detail/"
 cp -- "$core/src/net/"{loop,server,discovery}.cpp "$core/src/net/socket.h" "$1/pxs-core/src/net/"
-cp -- "$core/include/pxs/core/value.h" "$1/pxs-core/include/pxs/core/"
+cp -- "$core/include/pxs/core/"{value,frame_clock}.h "$1/pxs-core/include/pxs/core/"
 cp -R -- "$core/include/pxs/core/"{feed,mdns,net,osc,oscquery,tree,websocket} "$1/pxs-core/include/pxs/core/"
 cp -- "$core/third_party/nlohmann/json.hpp" "$1/pxs-core/third_party/nlohmann/"
