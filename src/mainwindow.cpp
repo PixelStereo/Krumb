@@ -4,6 +4,7 @@
 #include "logo.hpp"
 #include "fxpanel.hpp"
 
+#include <pxs/AppMenu.h>
 #include <pxs/Convert.h>
 #include <pxs/core/tree/parameter.h>
 #include <pxs/core/tree/preset.h>
@@ -417,12 +418,18 @@ QFrame* separator()
 
 void MainWindow::build()
 {
-  auto* file = menuBar()->addMenu(tr("File"));
+  // The application menu and the File menu every Pixel Stereo application has; what only Krumb has goes below them.
+  m_menu = new pxs::AppMenu({KRUMB_NAME, "PixelStereo/Krumb", QApplication::applicationVersion()}, menuBar(), this);
+  connect(m_menu, &pxs::AppMenu::settingsRequested, this, &MainWindow::applicationSettings);
+  connect(m_menu, &pxs::AppMenu::newRequested, this, &MainWindow::newProject);
+  connect(m_menu, &pxs::AppMenu::openRequested, this, &MainWindow::openProject);
+  connect(m_menu, &pxs::AppMenu::openRecentRequested, this, &MainWindow::readProject);
+  connect(m_menu, &pxs::AppMenu::closeRequested, this, &MainWindow::newProject);
+  connect(m_menu, &pxs::AppMenu::saveRequested, this, [this] { saveProject(false); });
+  connect(m_menu, &pxs::AppMenu::saveAsRequested, this, [this] { saveProject(true); });
+  auto* file = m_menu->fileMenu();
   m_file_menu = file->menuAction();
-  file->addAction(tr("New project"), QKeySequence::New, this, &MainWindow::newProject);
-  file->addAction(tr("Open project…"), QKeySequence::Open, this, &MainWindow::openProject);
-  file->addAction(tr("Save project"), QKeySequence::Save, this, [this] { saveProject(false); });
-  file->addAction(tr("Save project as…"), QKeySequence::SaveAs, this, [this] { saveProject(true); });
+  file->addSeparator();
   file->addAction(tr("Collect Files…"), this, [this] { saveProject(true, true); });
   m_relink_media = file->addAction(tr("Relink Missing Media…"), this, &MainWindow::relinkMissing);
   m_relink_media->setEnabled(false);
@@ -432,9 +439,6 @@ void MainWindow::build()
   m_export_capture = file->addAction(tr("Export capture as WAV…"), this, &MainWindow::exportCapture);
   m_export_capture->setEnabled(false);
   auto* audio = menuBar()->addMenu(tr("Audio"));
-  auto* settings = audio->addAction(tr("Settings…"), this, &MainWindow::applicationSettings);
-  settings->setMenuRole(QAction::PreferencesRole);
-  settings->setShortcut(QKeySequence::Preferences);
   m_arm_input_action = audio->addAction(tr("Arm audio input"));
   m_arm_input_action->setCheckable(true);
   connect(m_arm_input_action, &QAction::triggered, this, &MainWindow::armInput);
@@ -2056,6 +2060,8 @@ void MainWindow::keyReleaseEvent(QKeyEvent* e)
 void MainWindow::setProjectPath(const QString& dir)
 {
   m_project = dir;
+  if(!dir.isEmpty())
+    m_menu->addRecentFile(dir);
   setWindowTitle(dir.isEmpty() ? QApplication::applicationDisplayName()
                                : QString("%1 — %2").arg(QApplication::applicationDisplayName(), QFileInfo(dir).completeBaseName()));
 }

@@ -33,6 +33,10 @@
 class QAction;
 class QPushButton;
 class QTabWidget;
+namespace pxs
+{
+class AppMenu;
+}
 class QProgressBar;
 class QGridLayout;
 
@@ -123,6 +127,7 @@ private:
   std::atomic_bool m_forward_midi{false};
   QAction* m_connect_bela{};
   QAction* m_use_local{};
+  pxs::AppMenu* m_menu{};
   QAction* m_file_menu{};
   QAction* m_relink_media{};
   QAction* m_computer_keyboard_action{};
