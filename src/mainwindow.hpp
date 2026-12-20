@@ -1,4 +1,5 @@
 #pragma once
+#include <pxs/SurfaceWidget.h>
 #include "audio.hpp"
 #include "belaremote.hpp"
 #include "host.hpp"
@@ -37,7 +38,6 @@ namespace pxs
 {
 class AppMenu;
 }
-class QProgressBar;
 class QGridLayout;
 
 namespace app
@@ -147,7 +147,7 @@ private:
   QPushButton* m_save_capture_button{};
   QComboBox* m_history{};
   QLabel* m_input_status{};
-  QProgressBar* m_input_level{};
+  pxs::coreui::ControlWidget<pxs::ui::Meter>* m_input_level{};
   bool m_requesting_input{};
   bool m_history_frozen{};
   QString m_midi_name;
