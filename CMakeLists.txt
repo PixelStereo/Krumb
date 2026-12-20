@@ -41,7 +41,7 @@ set_target_properties(Krumb PROPERTIES OUTPUT_NAME "${KRUMB_APP_NAME}"
 target_compile_definitions(Krumb PRIVATE KRUMB_VERSION="${KRUMB_VERSION}" KRUMB_NAME="${KRUMB_APP_NAME}")
 target_link_libraries(Krumb PRIVATE
   Qt6::Widgets Qt6::Multimedia pxs::faust
-  pxs::app pxs::appmenu pxs-core::tree pxs::oscclient pxs::presetview pxs::midi pxs::filterview pxs::effectsview)
+  pxs::app pxs::appmenu pxs-core::tree pxs::oscclient pxs::presetview pxs::midi pxs::filterview pxs::effectsview pxs::coreui)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   enable_language(OBJCXX)

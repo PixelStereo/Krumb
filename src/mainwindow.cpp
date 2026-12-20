@@ -8,9 +8,8 @@
 #include <pxs/Convert.h>
 #include <pxs/core/tree/parameter.h>
 #include <pxs/core/tree/preset.h>
-#include <pxs/RangeKnob.h>
 #include <pxs/Theme.h>
-#include <SliderField.h>
+#include <pxs/SurfaceWidget.h>
 #include <pxs/FilterEditor.h>
 
 #include <QAction>
@@ -45,7 +44,6 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
-#include <QProgressBar>
 #include <QUuid>
 #include <QUrl>
 #include <limits>
@@ -349,56 +347,49 @@ namespace
 // The width of a cell of controls
 constexpr int cell_w = 80;
 constexpr int field_h = 26;
-constexpr int dial_px = 44;
 constexpr int drawer_w = 356;
 
-class ControlDial final : public pxs::RangeKnob
+// A dial, its deviation under it when it has one
+constexpr int knob_h = 88, spread_knob_h = 108;
+
+template<class T>
+pxs::coreui::ControlWidget<T>* tile(QSize size)
 {
-public:
-  ControlDial(const app::Def& d, bool withSpread)
-      : pxs::RangeKnob(d.label)
-  {
-    setRange(d.min, d.max);
-    setSkew(d.skew);
-    setDecimals(d.decimals);
-    setSuffix(QString::fromUtf8(unitOf(d.id)));
-    setDefault(d.def);
-    setValue(d.def);
-    setDialSize(dial_px);
-    setSpreadEnabled(withSpread);
+  auto* w = new pxs::coreui::ControlWidget<T>;
+  w->setSizeHint(size);
+  w->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+  return w;
+}
 
-    // Keep the number fields centred on the dial, including while editing.
-    const auto fields = findChildren<pxs::SliderField*>(Qt::FindDirectChildrenOnly);
-    for(auto* field : fields)
-    {
-      field->setCompact(true);
-      field->findChild<QDoubleSpinBox*>()->setAlignment(Qt::AlignCenter);
-    }
-    if(withSpread)
-    {
-      m_spreadField = fields.last();
-      auto* spin = m_spreadField->findChild<QDoubleSpinBox*>();
-      spin->setPrefix(tr("Deviation") + QLatin1Char(' '));
-      spin->setObjectName("spreadValue");
-      spin->setAccessibleName(QString::fromUtf8(app::defs[app::deviationOf(d.id)].label));
-      m_spreadField->setToolTip(tr("Deviation around the value (Alt + drag the dial)"));
-      const auto longest = spin->prefix() + QString::number(spin->maximum()) + spin->suffix();
-      m_spreadField->setFixedWidth(std::max(88, spin->fontMetrics().horizontalAdvance(longest) + 16));
-    }
-    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    setMinimumHeight(sizeHint().height());
-  }
+void setNumber(pxs::ui::Number& number, const app::Def& d)
+{
+  number.setRange(d.min, d.max);
+  number.decimals = d.decimals;
+  number.whole = d.kind == app::Kind::Int;
+  number.defaultValue = d.def;
+  number.setValue(d.def);
+}
 
-  bool isSpreadField(const QWidget* widget) const
-  {
-    return m_spreadField && (widget == m_spreadField || m_spreadField->isAncestorOf(widget));
-  }
+// The room the longest of these words takes, in the bold the shared widgets write them with
+int widest(const QStringList& words, int px)
+{
+  QFont font = QApplication::font();
+  font.setPixelSize(px);
+  font.setBold(true);
+  const QFontMetrics metrics(font);
+  int width = 0;
+  for(const auto& word : words)
+    width = std::max(width, metrics.horizontalAdvance(word));
+  return width;
+}
 
-  QSize sizeHint() const override { return layout()->sizeHint(); }
-
-private:
-  pxs::SliderField* m_spreadField{};
-};
+std::vector<std::string> strings(const QStringList& list)
+{
+  std::vector<std::string> out;
+  for(const auto& s : list)
+    out.push_back(s.toStdString());
+  return out;
+}
 
 QFrame* frame(const char* name)
 {
@@ -483,36 +474,58 @@ void MainWindow::build()
     m_caption[id] = cap;
     return box;
   };
-  const auto addChoice = [&](const Def& d) {
-    auto* c = new ChoiceField(split(d.labels));
-    c->setToolTip(d.help);
-    c->setIndex(int(d.def));
-    c->setFixedHeight(field_h);
-    const P id = d.id;
-    connect(c, &ChoiceField::activated, this, [this, id](int i) { set(id, i, From::Panel); });
-    m_refresh[id] = [c](double v) { c->setIndex(int(v)); };
-    m_widget[id] = c;
+  // What the hand does to a control goes to its parameter; what the parameter says comes back to the control
+  const auto bind = [this](auto* w, P id) {
+    auto* c = &w->control();
+    c->onEdit = [this, c, id](pxs::ui::Edit edit) {
+      if(edit != pxs::ui::Edit::Begin && c->value.value() != value(id))
+        set(id, c->value.value(), From::Panel);
+    };
+    m_refresh[id] = [w](double v) {
+      w->control().value.setValue(v);
+      w->update();
+    };
+    m_widget[id] = w;
+  };
+  const auto choiceMenu = [](const QStringList& items) {
+    auto* c = tile<pxs::ui::ChoiceMenu>({widest(items, 13) + 52, field_h});
+    c->control().choices = strings(items);
+    c->control().value.setRange(0, std::max(1, int(items.size()) - 1));
+    c->control().value.whole = true;
     return c;
   };
-  // A whole number is a readout; a float is a dial, the same one with or without its deviation
-  const auto addNumber = [&](const Def& d, bool compact) {
-    auto* k = new NumberBox(d.min, d.max, d.def, compact);
+  const auto addChoice = [&](const Def& d) {
+    auto* c = choiceMenu(split(d.labels));
+    c->setToolTip(d.help);
+    c->setAccessibleName(tr(d.label));
+    c->control().value.setValue(d.def);
+    bind(c, d.id);
+    return c;
+  };
+  // A whole number is a stepper; a float is a dial, the same one with or without its deviation
+  const auto addNumber = [&](const Def& d) {
+    auto* k = tile<pxs::ui::Stepper>({cell_w, 24});
     k->setToolTip(d.help);
-    const P id = d.id;
-    connect(k, &NumberBox::edited, this, [this, id](double v) { set(id, v, From::Panel); });
-    m_refresh[id] = [k](double v) { k->setValue(v); };
-    m_widget[id] = k;
+    k->setAccessibleName(tr(d.label));
+    setNumber(k->control().value, d);
+    bind(k, d.id);
     return k;
   };
   const auto addRange = [&](const Def& d, const Def* dev) {
-    auto* k = new ControlDial(d, dev != nullptr);
-    if(auto* cap = k->findChild<QLabel*>())
-    {
-      cap->setCursor(Qt::PointingHandCursor);
-      cap->setToolTip(tr("Click to go back to the default value"));
-    }
+    auto* k = new pxs::coreui::KnobWidget;
+    auto& knob = k->control();
+    knob.label = d.label;
+    knob.hasSpread = dev != nullptr;
+    knob.value.skew = d.skew;
+    knob.value.suffix = unitOf(d.id);
+    setNumber(knob.value, d);
+    k->setValue(d.def);
+    k->setAccessibleName(tr(d.label));
+    k->setSizeHint({std::max(cell_w, widest({d.label}, 11) + 4), dev ? spread_knob_h : knob_h});
+    k->setMinimumSize(k->sizeHint());
+    k->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     const P id = d.id;
-    connect(k, &pxs::RangeKnob::valueEdited, this, [this, id](double v) { set(id, v, From::Panel); });
+    connect(k, &pxs::coreui::KnobWidget::valueEdited, this, [this, id](double v) { set(id, v, From::Panel); });
     m_refresh[id] = [k](double v) { k->setValue(v); };
     m_widget[id] = k;
     if(dev)
@@ -520,7 +533,7 @@ void MainWindow::build()
       k->setSpread(dev->def);
       k->setToolTip(QStringLiteral("%1\n%2 (Alt + drag the dial)").arg(d.help, dev->help));
       const P did = dev->id;
-      connect(k, &pxs::RangeKnob::spreadEdited, this, [this, did](double v) { set(did, v, From::Panel); });
+      connect(k, &pxs::coreui::KnobWidget::spreadEdited, this, [this, did](double v) { set(did, v, From::Panel); });
       m_refresh[did] = [k](double v) { k->setSpread(v); };
     }
     else
@@ -613,19 +626,22 @@ void MainWindow::build()
     QStringList labels;
     for(const auto source : sources)
       labels.append(sourceLabels.at(source));
-    auto* c = new ChoiceField(labels);
-    c->setFixedHeight(field_h);
-    c->setMinimumWidth(100);
+    auto* c = choiceMenu(labels);
+    c->setAccessibleName(tr(defs[Source].label));
     c->setToolTip(tr("Choose a sound source. Use Freeze history to hold the live input."));
-    connect(c, &ChoiceField::activated, this, [this, sources](int index) {
+    c->control().onEdit = [this, c, sources](pxs::ui::Edit edit) {
+      if(edit != pxs::ui::Edit::End)
+        return;
+      const int index = c->control().selected();
       auto source = sources.at(std::size_t(index));
       if(source == LiveSource && !m_remote.active() && m_history_frozen)
         source = CaptureSource;
       set(Source, source, From::Panel);
-    });
+    };
     m_refresh[Source] = [c, sources](double source) {
       const auto item = int(source) == CaptureSource ? LiveSource : SoundSource(int(source));
-      c->setIndex(int(std::find(sources.begin(), sources.end(), item) - sources.begin()));
+      c->control().value.setValue(double(std::find(sources.begin(), sources.end(), item) - sources.begin()));
+      c->update();
     };
     m_widget[Source] = c;
     srow->addWidget(captioned(c, defs[Source].label, Source));
@@ -649,16 +665,14 @@ void MainWindow::build()
   }
   {
     auto* c = addChoice(defs[SoundOrder]);
-    c->setMinimumWidth(120);
     srow->addWidget(captioned(c, defs[SoundOrder].label, SoundOrder));
   }
   {
     auto* c = addChoice(defs[ScanFolder]);
-    c->setMinimumWidth(100);
     srow->addWidget(captioned(c, defs[ScanFolder].label, ScanFolder));
   }
-  srow->addWidget(captioned(addNumber(defs[SrcChannels], true), defs[SrcChannels].label, SrcChannels));
-  srow->addWidget(captioned(addNumber(defs[ChannelOffset], true), defs[ChannelOffset].label, ChannelOffset));
+  srow->addWidget(captioned(addNumber(defs[SrcChannels]), defs[SrcChannels].label, SrcChannels));
+  srow->addWidget(captioned(addNumber(defs[ChannelOffset]), defs[ChannelOffset].label, ChannelOffset));
   srow->addWidget(separator());
   m_library_chip = new QPushButton(tr("Library"));
   m_library_chip->setCheckable(true);
@@ -713,9 +727,10 @@ void MainWindow::build()
   m_save_capture_button = new QPushButton(tr("Save WAV…"));
   m_save_capture_button->setEnabled(false);
   connect(m_save_capture_button, &QPushButton::clicked, this, &MainWindow::exportCapture);
-  m_input_level = new QProgressBar;
-  m_input_level->setRange(0, 60);
-  m_input_level->setTextVisible(false);
+  m_input_level = new pxs::coreui::ControlWidget<pxs::ui::Meter>;
+  m_input_level->control().value.setRange(0, 60);
+  m_input_level->control().vertical = false;
+  m_input_level->setFocusPolicy(Qt::NoFocus);
   m_input_level->setFixedSize(72, 10);
   m_input_status = new QLabel;
   capture->addWidget(m_arm_input);
@@ -730,17 +745,12 @@ void MainWindow::build()
 
   // ---- The five cards: dials in a grid of equal cells, then what is a choice or a switch
   const auto toggle = [&](const Def& d) {
-    auto* b = new QPushButton(d.label);
-    b->setObjectName("toggle");
-    b->setCheckable(true);
-    b->setChecked(d.def > 0.5);
+    auto* b = tile<pxs::ui::Toggle>({cell_w, 20 + field_h});
+    b->control().label = d.label;
+    setNumber(b->control().value, d);
     b->setToolTip(d.help);
-    b->setFixedHeight(field_h);
-    b->setCursor(Qt::PointingHandCursor);
-    const P id = d.id;
-    connect(b, &QPushButton::toggled, this, [this, id](bool on) { set(id, on ? 1. : 0., From::Panel); });
-    m_refresh[id] = [b](double v) { QSignalBlocker blk(b); b->setChecked(v > 0.5); };
-    m_widget[id] = b;
+    b->setAccessibleName(tr(d.label));
+    bind(b, d.id);
     return b;
   };
 
@@ -774,7 +784,7 @@ void MainWindow::build()
       {
         QWidget* w;
         if(d.kind == Kind::Int)
-          w = captioned(addNumber(d, false), d.label, d.id, Qt::AlignHCenter);
+          w = captioned(addNumber(d), d.label, d.id, Qt::AlignHCenter);
         else
         {
           const P dev = deviationOf(d.id);
@@ -782,6 +792,12 @@ void MainWindow::build()
         }
         w->setMinimumWidth(cell_w);
         grid->addWidget(w, n / 3, n % 3, Qt::AlignHCenter | Qt::AlignTop);
+        n++;
+      }
+      // Pitch has a free cell beside its two dials, and Output under it needs the height
+      else if(d.kind == Kind::Bool && QString(name) == "Pitch")
+      {
+        grid->addWidget(toggle(d), n / 3, n % 3, Qt::AlignHCenter | Qt::AlignVCenter);
         n++;
       }
       else if(d.kind == Kind::Bool)
@@ -812,18 +828,15 @@ void MainWindow::build()
       for(const P id : {WinX, WinY})
       {
         const auto& d = defs[id];
-        auto* field = new pxs::SliderField;
+        auto* field = tile<pxs::ui::Slider>({cell_w, 38});
+        field->control().label = d.label;
+        field->control().readoutWidth = 40;
+        setNumber(field->control().value, d);
         field->setAccessibleName(tr(d.label));
-        field->setDecimals(d.decimals);
-        field->setRange(d.min, d.max);
-        field->setSingleStep(0.01);
-        field->setValue(d.def);
         field->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         field->setToolTip(tr(d.help));
-        connect(field, &pxs::SliderField::valueEdited, this, [this, id](double v) { set(id, v, From::Panel); });
-        m_refresh[id] = [field](double v) { field->setValue(v); };
-        m_widget[id] = field;
-        windowValues->addWidget(captioned(field, tr(d.label), id, Qt::Alignment{}), 1);
+        bind(field, id);
+        windowValues->addWidget(field, 1);
       }
       col->addLayout(windowValues);
     }
@@ -1836,7 +1849,8 @@ void MainWindow::updateCapture()
   else
     m_input_status->setText(active ? tr("%1 s in history").arg(seconds, 0, 'f', 1) : tr("Input is off"));
   const float peak = m_input.takePeak();
-  m_input_level->setValue(std::clamp(int(60. + 20. * std::log10(std::max(0.001f, peak))), 0, 60));
+  m_input_level->control().value.setValue(60. + 20. * std::log10(std::max(0.001f, peak)));
+  m_input_level->update();
 }
 
 void MainWindow::acceptCapture(std::shared_ptr<Sound> sound, bool select)
@@ -2625,17 +2639,21 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* e)
       {
         auto* me = static_cast<QMouseEvent*>(e);
         auto* label = qobject_cast<QLabel*>(obj);
-        if(label && me->button() == Qt::LeftButton && label->window() == this)
+        // A dial and a fader write their own name, above what is played
+        auto* fader = dynamic_cast<pxs::coreui::ControlWidget<pxs::ui::Slider>*>(obj);
+        auto* knob = qobject_cast<pxs::coreui::KnobWidget*>(obj);
+        if(knob && (!knob->isEnabled() || me->position().y() >= knob->control().dialRect().y))
+          knob = nullptr;
+        if(fader && (!fader->isEnabled() || me->position().y() >= fader->control().trackRect().y))
+          fader = nullptr;
+        QWidget* drawn = knob ? static_cast<QWidget*>(knob) : static_cast<QWidget*>(fader);
+        auto* named = drawn ? drawn : static_cast<QWidget*>(label);
+        if(named && me->button() == Qt::LeftButton && named->window() == this)
         {
           int target = -1;
           for(int id = 0; id < Count && target < 0; id++)
-            if(m_caption[id] == label)
+            if(drawn ? m_widget[id] == drawn : m_caption[id] == label)
               target = id;
-          if(target < 0)
-            if(auto* knob = qobject_cast<pxs::RangeKnob*>(label->parentWidget()))
-              for(int id = 0; id < Count && target < 0; id++)
-                if(m_widget[id] == knob)
-                  target = id;
           if(target >= 0)
           {
             if(me->modifiers() & Qt::AltModifier)
@@ -2661,8 +2679,9 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* e)
             if(m_widget[id] == c)
             {
               P target = P(id);
-              const auto* dial = dynamic_cast<const ControlDial*>(c);
-              if((me->modifiers() & Qt::AltModifier) || (dial && dial->isSpreadField(w)))
+              const auto* dial = qobject_cast<const pxs::coreui::KnobWidget*>(c);
+              const auto at = me->position();
+              if((me->modifiers() & Qt::AltModifier) || (dial && dial->control().spreadRect().contains({at.x(), at.y()})))
                 if(const P dev = deviationOf(target); dev != Count)
                   target = dev;
               path = MidiMap::pathOf(target);
