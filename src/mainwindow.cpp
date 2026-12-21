@@ -745,7 +745,7 @@ void MainWindow::build()
 
   // ---- The five cards: dials in a grid of equal cells, then what is a choice or a switch
   const auto toggle = [&](const Def& d) {
-    auto* b = tile<pxs::ui::Toggle>({cell_w, 20 + field_h});
+    auto* b = tile<pxs::ui::Toggle>({cell_w, field_h});
     b->control().label = d.label;
     setNumber(b->control().value, d);
     b->setToolTip(d.help);
