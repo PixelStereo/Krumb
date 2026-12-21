@@ -2,6 +2,9 @@
 #include "host.hpp"
 #include "spread.hpp"
 
+#include <pxs/SurfaceWidget.h>
+
+#include <QMenu>
 #include <QMouseEvent>
 #include <QLineEdit>
 #include <QSlider>
@@ -17,6 +20,122 @@ namespace app
 {
 //! The level of the output as a bar from -60 dB to full scale, with its scale below, the loudest
 //! it has just been and a red end when it went past
+// The buttons of the window, drawn by pxs-core-ui. Each keeps the small API of the Qt button it replaces.
+
+// A button that stays down: the window's chips and switches. toggled() is the hand's, setChecked() is silent.
+class SwitchButton : public pxs::coreui::ControlWidget<pxs::ui::Toggle>
+{
+  Q_OBJECT
+public:
+  explicit SwitchButton(const QString& text, QSize size, QWidget* parent = nullptr)
+    : ControlWidget(parent)
+  {
+    setSizeHint(size);
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    control().value.setRange(0, 1);
+    control().value.whole = true;
+    control().onEdit = [this](pxs::ui::Edit edit) {
+      if(edit == pxs::ui::Edit::End)
+        emit toggled(isChecked());
+    };
+    setText(text);
+  }
+  bool isChecked() const { return control().on(); }
+  void setChecked(bool on)
+  {
+    control().value.setValue(on ? 1 : 0);
+    update();
+  }
+  QString text() const { return QString::fromStdString(control().label); }
+  void setText(const QString& text)
+  {
+    control().label = text.toStdString();
+    setAccessibleName(text);
+    update();
+  }
+signals:
+  void toggled(bool on);
+};
+
+// A button that comes back up at once: clicked() when the hand has pressed it
+class ActionButton : public pxs::coreui::ControlWidget<pxs::ui::Toggle>
+{
+  Q_OBJECT
+public:
+  explicit ActionButton(const QString& text, QSize size, QWidget* parent = nullptr)
+    : ControlWidget(parent)
+  {
+    setSizeHint(size);
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    control().value.setRange(0, 1);
+    control().value.whole = true;
+    control().onEdit = [this](pxs::ui::Edit edit) {
+      if(edit != pxs::ui::Edit::End)
+        return;
+      control().value.setValue(0);
+      update();
+      emit clicked();
+    };
+    setText(text);
+  }
+  void setText(const QString& text)
+  {
+    control().label = text.toStdString();
+    setAccessibleName(text);
+    update();
+  }
+signals:
+  void clicked();
+};
+
+// A pad that is down while it is held: pressed() when the hand goes down, released() when it lets go
+class HoldButton : public pxs::coreui::ControlWidget<pxs::ui::PushButton>
+{
+  Q_OBJECT
+public:
+  explicit HoldButton(const QString& text, QSize size, QWidget* parent = nullptr)
+    : ControlWidget(parent)
+  {
+    setSizeHint(size);
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    control().label = text.toStdString();
+    setAccessibleName(text);
+    control().onEdit = [this](pxs::ui::Edit edit) {
+      if(edit == pxs::ui::Edit::Begin)
+        emit pressed();
+      else if(edit == pxs::ui::Edit::End || edit == pxs::ui::Edit::Cancel)
+        emit released();
+    };
+  }
+signals:
+  void pressed();
+  void released();
+};
+
+// The current word, and a menu of the window's own under it
+class MenuButton : public pxs::coreui::ControlWidget<pxs::ui::ChoiceMenu>
+{
+  Q_OBJECT
+public:
+  MenuButton(const QString& text, QSize size, QMenu* menu, QWidget* parent = nullptr)
+    : ControlWidget(parent)
+  {
+    setSizeHint(size);
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    control().choices = {text.toStdString()};
+    control().value.setRange(0, 0);
+    control().onRequest = [this, menu](pxs::ui::Request) {
+      menu->popup(mapToGlobal(QPoint(0, height())));
+    };
+    setAccessibleName(text);
+  }
+  void setText(const QString& text)
+  {
+    control().choices = {text.toStdString()};
+    update();
+  }
+};
+
 class LevelMeter : public QWidget
 {
   Q_OBJECT

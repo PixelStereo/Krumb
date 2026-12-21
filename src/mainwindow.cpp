@@ -383,6 +383,12 @@ int widest(const QStringList& words, int px)
   return width;
 }
 
+// The room a button needs for the longest of these words: the dot of a switch, then its name
+QSize buttonSize(const QStringList& words, int height = 25)
+{
+  return {widest(words, 12) + 56, height}; // under 26 high, the shared switch writes 12 px words
+}
+
 std::vector<std::string> strings(const QStringList& list)
 {
   std::vector<std::string> out;
@@ -544,7 +550,7 @@ void MainWindow::build()
   auto* top = frame("topbar");
   auto* srow = new QHBoxLayout(top);
   srow->setContentsMargins(7, 4, 7, 4);
-  srow->setSpacing(6);
+  srow->setSpacing(4);
   auto* mark = new QLabel;
   {
     const qreal dpr = devicePixelRatioF();
@@ -596,26 +602,20 @@ void MainWindow::build()
   sections->setStretchFactor(0, 0);
   sections->setStretchFactor(1, 1);
   m_presets->hide();
-  m_preset_button = new QToolButton;
-  m_preset_button->setText(tr("Presets"));
-  m_preset_button->setPopupMode(QToolButton::InstantPopup);
-  m_preset_button->setFixedHeight(field_h);
-  m_preset_button->setFont(QApplication::font());
-  m_preset_button->setFixedWidth(112);
+  m_preset_menu = new QMenu(this);
+  m_preset_button = new MenuButton(tr("Presets"), {112, field_h}, m_preset_menu);
   m_preset_button->setToolTip(tr("Recall a preset, update the one that is current, or keep the sound as a new one"));
-  m_preset_menu = new QMenu(m_preset_button);
-  m_preset_button->setMenu(m_preset_menu);
   connect(m_preset_menu, &QMenu::aboutToShow, this, &MainWindow::fillPresetMenu);
   connect(m_presets, &pxs::presetview::PresetView::presetRecalled, this, [this](int, const QString& name) {
-    const int room = m_preset_button->width() - 18;
-    m_preset_button->setText(m_preset_button->fontMetrics().elidedText(name, Qt::ElideRight, room));
+    QFont font = QApplication::font();
+    font.setPixelSize(15);
+    font.setBold(true);
+    m_preset_button->setText(QFontMetrics(font).elidedText(name, Qt::ElideRight, m_preset_button->width() - 48));
   });
   srow->addWidget(m_preset_button);
 
-  m_learn = new QPushButton(tr("MIDI learn"));
+  m_learn = new SwitchButton(tr("MIDI learn"), buttonSize({tr("MIDI learn")}));
   m_learn->setObjectName("learn");
-  m_learn->setCheckable(true);
-  m_learn->setFixedHeight(field_h);
   m_learn->setToolTip(tr("Click, then click a control, then move a controller: it drives that control (Esc cancels)"));
   srow->addWidget(m_learn);
   srow->addWidget(separator());
@@ -674,19 +674,13 @@ void MainWindow::build()
   srow->addWidget(captioned(addNumber(defs[SrcChannels]), defs[SrcChannels].label, SrcChannels));
   srow->addWidget(captioned(addNumber(defs[ChannelOffset]), defs[ChannelOffset].label, ChannelOffset));
   srow->addWidget(separator());
-  m_library_chip = new QPushButton(tr("Library"));
-  m_library_chip->setCheckable(true);
-  m_library_chip->setFixedHeight(field_h);
+  m_library_chip = new SwitchButton(tr("Library"), buttonSize({tr("Library")}));
   m_library_chip->setToolTip(tr("Show or hide the library of presets (Cmd P)"));
-  m_map_chip = new QPushButton(tr("Mapping"));
-  m_map_chip->setCheckable(true);
-  m_map_chip->setFixedHeight(field_h);
+  m_map_chip = new SwitchButton(tr("Mapping"), buttonSize({tr("Mapping")}));
   m_map_chip->setToolTip(tr("Show or hide the list of MIDI mappings, and their filters (Cmd M)"));
   srow->addWidget(m_library_chip);
   srow->addWidget(m_map_chip);
-  m_fx_chip = new QPushButton(tr("Effects"));
-  m_fx_chip->setCheckable(true);
-  m_fx_chip->setFixedHeight(field_h);
+  m_fx_chip = new SwitchButton(tr("Effects"), buttonSize({tr("Effects")}));
   m_fx_chip->setToolTip(tr("Show the output effects (Cmd E)"));
   srow->addWidget(m_fx_chip);
   root->addWidget(top);
@@ -695,9 +689,8 @@ void MainWindow::build()
   m_capture_strip = frame("footer");
   auto* capture = new QHBoxLayout(m_capture_strip);
   capture->setContentsMargins(7, 3, 7, 3);
-  m_arm_input = new QPushButton(tr("Arm input"));
-  m_arm_input->setCheckable(true);
-  connect(m_arm_input, &QPushButton::clicked, this, &MainWindow::armInput);
+  m_arm_input = new SwitchButton(tr("Arm input"), buttonSize({tr("Arm input"), tr("Disarm input")}));
+  connect(m_arm_input, &SwitchButton::toggled, this, &MainWindow::armInput);
   m_history = new QComboBox;
   for(int seconds : {5, 10, 20})
     m_history->addItem(tr("%1 s").arg(seconds), seconds);
@@ -706,27 +699,26 @@ void MainWindow::build()
     m_host.setLiveSeconds(m_history->currentData().toInt());
     showSound();
   });
-  m_freeze = new QPushButton(tr("Freeze history"));
-  m_freeze->setCheckable(true);
+  m_freeze = new SwitchButton(tr("Freeze history"), buttonSize({tr("Freeze history")}));
   m_freeze->setToolTip(tr("Hold the recent audio. Click again to return to the live input."));
-  connect(m_freeze, &QPushButton::clicked, this, [this](bool freeze) {
+  connect(m_freeze, &SwitchButton::toggled, this, [this](bool freeze) {
     if(freeze)
       acceptCapture(m_input.recent(m_history->currentData().toInt()));
     else
       set(Source, LiveSource, From::Project);
     updateCapture();
   });
-  m_record = new QPushButton(tr("Record"));
-  connect(m_record, &QPushButton::clicked, this, [this] {
+  m_record = new SwitchButton(tr("Record"), buttonSize({tr("Record"), tr("Stop recording")}));
+  connect(m_record, &SwitchButton::toggled, this, [this] {
     if(m_input.recording())
       finishCapture();
     else
       m_input.startRecording();
     updateCapture();
   });
-  m_save_capture_button = new QPushButton(tr("Save WAV…"));
+  m_save_capture_button = new ActionButton(tr("Save WAV…"), buttonSize({tr("Save WAV…")}));
   m_save_capture_button->setEnabled(false);
-  connect(m_save_capture_button, &QPushButton::clicked, this, &MainWindow::exportCapture);
+  connect(m_save_capture_button, &ActionButton::clicked, this, &MainWindow::exportCapture);
   m_input_level = new pxs::coreui::ControlWidget<pxs::ui::Meter>;
   m_input_level->control().value.setRange(0, 60);
   m_input_level->control().vertical = false;
@@ -892,11 +884,10 @@ void MainWindow::build()
   auto* bar = new QHBoxLayout(foot);
   bar->setContentsMargins(7, 4, 7, 4);
   bar->setSpacing(7);
-  auto* trig = new QPushButton(tr("TRIGGER"));
+  auto* trig = new HoldButton(tr("TRIGGER"), {92, 66});
   trig->setObjectName("trigger");
-  trig->setFixedSize(92, 46);
   trig->setToolTip(tr("Plays one grain each time it is pressed"));
-  connect(trig, &QPushButton::pressed, this, &MainWindow::trigger);
+  connect(trig, &HoldButton::pressed, this, &MainWindow::trigger);
   m_trigger = trig;
   m_keys = new KeyboardStrip;
   m_keys->setToolTip(tr("MIDI notes 0–127. The computer keys A W S E D F T G Y H U J K start at C4."));
@@ -933,15 +924,10 @@ void MainWindow::build()
   m_drawer_tabs->addTab(buildMidiPanel(), tr("MIDI mapping"));
   m_fx_panel = new FxPanel(m_host);
   m_drawer_tabs->addTab(m_fx_panel, tr("Effects"));
-  auto* close = new QToolButton;
-  close->setText(QStringLiteral("×"));
-  close->setAccessibleName(tr("Close drawer"));
-  m_drawer_tabs->setCornerWidget(close);
-  connect(close, &QToolButton::clicked, this, [this] { setDrawerOpen(1, false); });
   connect(m_drawer_tabs, &QTabWidget::currentChanged, this, &MainWindow::syncDrawerButtons);
-  connect(m_library_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(0, on); });
-  connect(m_map_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(1, on); });
-  connect(m_fx_chip, &QPushButton::clicked, this, [this](bool on) { setDrawerOpen(2, on); });
+  connect(m_library_chip, &SwitchButton::toggled, this, [this](bool on) { setDrawerOpen(0, on); });
+  connect(m_map_chip, &SwitchButton::toggled, this, [this](bool on) { setDrawerOpen(1, on); });
+  connect(m_fx_chip, &SwitchButton::toggled, this, [this](bool on) { setDrawerOpen(2, on); });
   auto* view = menuBar()->addMenu(tr("View"));
   m_library_action = view->addAction(tr("Library of presets"), QKeySequence(Qt::CTRL | Qt::Key_P), this, [this] {
     setDrawerOpen(0, !m_library_chip->isChecked());
@@ -1836,6 +1822,7 @@ void MainWindow::updateCapture()
   m_export_capture->setEnabled(canSave);
   m_save_capture_button->setEnabled(canSave);
   m_record->setEnabled(active);
+  m_record->setChecked(m_input.recording());
   m_record->setText(m_input.recording() ? tr("Stop recording") : tr("Record"));
   const double seconds = std::min(double(m_history->currentData().toInt()), m_input.bufferedSeconds());
   const bool frozen = source == CaptureSource;
@@ -2461,7 +2448,7 @@ QWidget* MainWindow::buildMidiPanel()
   v->addWidget(m_map_hint);
   m_map_list = new QListWidget;
   v->addWidget(m_map_list);
-  m_map_remove = new QPushButton(tr("Remove mapping"));
+  m_map_remove = new ActionButton(tr("Remove mapping"), buttonSize({tr("Remove mapping")}));
   m_map_remove->setEnabled(false);
   v->addWidget(m_map_remove);
   m_filters = new pxs::filterview::FilterEditor;
@@ -2477,7 +2464,7 @@ QWidget* MainWindow::buildMidiPanel()
   connect(m_map_list, &QListWidget::itemChanged, this, [this](QListWidgetItem* it) {
     m_map->setEnabled(it->data(Qt::UserRole).toULongLong(), it->checkState() == Qt::Checked);
   });
-  connect(m_map_remove, &QPushButton::clicked, this, [this] {
+  connect(m_map_remove, &ActionButton::clicked, this, [this] {
     if(auto* it = m_map_list->currentItem())
       m_map->remove(it->data(Qt::UserRole).toULongLong());
   });
@@ -2486,7 +2473,7 @@ QWidget* MainWindow::buildMidiPanel()
         if(m_map_selected)
           m_map->setChain(m_map_selected, chain);
       });
-  connect(m_learn, &QPushButton::toggled, this, [this](bool on) {
+  connect(m_learn, &SwitchButton::toggled, this, [this](bool on) {
     if(on)
     {
       m_help_shown = false;
