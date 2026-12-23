@@ -140,6 +140,18 @@ int main()
     CHECK(run(low, 2, 200) > 1., "no sound once Pitch is back");
   }
 
+  {
+    Host timed;
+    timed.configure(48000);
+    timed.set(Tempo, 120);
+    run(timed, 2, 1000);
+    const double before = timed.quarters();
+    timed.set(Tempo, 180);
+    run(timed, 2, 1);
+    const double moved = timed.quarters() - before;
+    CHECK(std::abs(moved - 512 * 3. / 48000) < 1e-9, "a change of tempo must not move the grid");
+  }
+
   h.set(Quantize, 4); // 1/8
   h.set(QuantizeMode, 1);
   CHECK(run(h, 2, 200) > 0.1, "no sound with Quantize");

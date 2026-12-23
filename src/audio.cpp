@@ -495,26 +495,8 @@ void SoundLoader::decode(
     else
     {
       // At the rate of the output: the grains read it as it plays
-      if(rate <= 0)
-        sound->rate = *source_rate;
-      else if(*source_rate > 0 && *source_rate != int(rate))
-      {
-        const double ratio = double(*source_rate) / rate;
-        for(auto& c : sound->data)
-        {
-          std::vector<float> r(std::size_t(double(c.size()) / ratio));
-          for(std::size_t i = 0; i < r.size(); i++)
-          {
-            const double x = double(i) * ratio;
-            const auto i0 = std::size_t(x);
-            const float t = float(x - double(i0));
-            const float a = c[i0], b2 = i0 + 1 < c.size() ? c[i0 + 1] : a;
-            r[i] = a + (b2 - a) * t;
-          }
-          c = std::move(r);
-        }
-      }
-      done(sound);
+      sound->rate = *source_rate > 0 ? *source_rate : rate;
+      done(soundAtRate(sound, int(rate)));
     }
   });
   connect(decoder, QOverload<QAudioDecoder::Error>::of(&QAudioDecoder::error), this,
