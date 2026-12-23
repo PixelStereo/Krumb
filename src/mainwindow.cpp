@@ -2298,12 +2298,14 @@ bool MainWindow::saveProject(bool ask, bool collect)
     root.mkpath("sounds/folder");
     QJsonArray files;
     QSet<QString> names;
-    for(const auto& path : m_unavailable_folder_paths)
-      if(root.relativeFilePath(path).startsWith("sounds/folder/"))
+    // A sound of the project keeps its name: another one of that name, from elsewhere, must not be copied over it
+    const auto inProject = [&](const QString& path) { return root.relativeFilePath(path).startsWith("sounds/folder/"); };
+    for(const auto& path : m_folder_paths)
+      if(inProject(path))
         names.insert(QFileInfo(path).fileName().toCaseFolded());
     for(const auto& path : m_folder_paths)
     {
-      if(m_unavailable_folder_paths.contains(path))
+      if(inProject(path) || m_unavailable_folder_paths.contains(path))
       {
         files.append(root.relativeFilePath(path));
         continue;
