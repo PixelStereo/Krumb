@@ -99,6 +99,7 @@ public:
   bool scanning() const noexcept { return m_scanning.load(std::memory_order_relaxed); }
   double scanAt() const noexcept { return m_scan.load(std::memory_order_relaxed) / 65535.; }
   int currentFile() const noexcept { return m_current.load(std::memory_order_relaxed); } // in the folder, -1: the file
+  double quarters() const noexcept { return m_quarters; } //!< where the grid stands; for the thread that renders
   int outputs() const noexcept { return m_outputs.load(std::memory_order_relaxed); }
   //! The loudest sample the output made since the last call, before it was clipped
   float takePeak() noexcept { return m_peak.exchange(0.f, std::memory_order_relaxed); }
@@ -124,6 +125,7 @@ private:
   pxs::faust::Chain m_effects;
   int m_device_channels{2};
   int64_t m_frames_run{0};
+  double m_quarters{0.};
 
   std::vector<std::vector<double>> m_out;
   std::vector<double*> m_out_ptrs;

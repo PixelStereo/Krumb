@@ -362,8 +362,9 @@ void Host::render(float* out, int frames, int channels) noexcept
     t.signature = {4, 4};
     t.position_in_frames = m_frames_run;
     const double per_frame = tempo / 60. / m_rate;
-    t.start_position_in_quarters = double(m_frames_run) * per_frame;
-    t.end_position_in_quarters = double(m_frames_run + n) * per_frame;
+    // Counted on, not made again from the frames: a tempo that changes does not move the grid
+    t.start_position_in_quarters = m_quarters;
+    t.end_position_in_quarters = m_quarters += n * per_frame;
     t.bar_at_start = std::floor(t.start_position_in_quarters / 4.) * 4.;
     t.bar_at_end = std::floor(t.end_position_in_quarters / 4.) * 4.;
     t.last_signature_change = 0.;

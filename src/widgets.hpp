@@ -108,7 +108,11 @@ protected:
   void paintEvent(QPaintEvent*) override;
   void mousePressEvent(QMouseEvent*) override;
   void mouseMoveEvent(QMouseEvent*) override;
-  void mouseReleaseEvent(QMouseEvent*) override { m_drag = Drag::None; }
+  void mouseReleaseEvent(QMouseEvent* e) override
+  {
+    if(e->button() == Qt::LeftButton)
+      m_drag = Drag::None;
+  }
   void leaveEvent(QEvent*) override
   {
     m_hover = -1;
@@ -176,8 +180,16 @@ signals:
 
 protected:
   void paintEvent(QPaintEvent*) override;
-  void mousePressEvent(QMouseEvent* e) override { pick(e->position()); }
-  void mouseMoveEvent(QMouseEvent* e) override { pick(e->position()); }
+  void mousePressEvent(QMouseEvent* e) override
+  {
+    if(e->button() == Qt::LeftButton)
+      pick(e->position());
+  }
+  void mouseMoveEvent(QMouseEvent* e) override
+  {
+    if(e->buttons() & Qt::LeftButton)
+      pick(e->position());
+  }
 
 private:
   void pick(QPointF p);
