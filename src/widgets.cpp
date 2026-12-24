@@ -315,9 +315,10 @@ void KeyboardStrip::mouseMoveEvent(QMouseEvent* e)
   if(e->buttons() & Qt::LeftButton)
     press(noteAt(e->position())); // sliding over the keys plays them one after the other
 }
-void KeyboardStrip::mouseReleaseEvent(QMouseEvent*)
+void KeyboardStrip::mouseReleaseEvent(QMouseEvent* e)
 {
-  press(-1);
+  if(e->button() == Qt::LeftButton)
+    press(-1);
 }
 
 // ------------------------------------------------------- WaveformView
@@ -826,7 +827,7 @@ void WaveformView::paintEvent(QPaintEvent*)
 
 void WaveformView::mousePressEvent(QMouseEvent* e)
 {
-  if(sourceFrames() == 0)
+  if(e->button() != Qt::LeftButton || sourceFrames() == 0)
     return;
   const double w = std::max(width(), 1), x = std::clamp(e->position().x() / w, 0., 1.);
   const double grab = 7. / w;
