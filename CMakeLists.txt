@@ -74,8 +74,9 @@ target_link_libraries(host_test PRIVATE pxs::faust)
 add_test(NAME host COMMAND host_test)
 
 # The application icons, painted from the logo: ninja make_icons && ./make_icons packaging/
-add_executable(make_icons EXCLUDE_FROM_ALL tools/make_icons.cpp src/logo.cpp)
+add_executable(make_icons EXCLUDE_FROM_ALL third_party/pxs-qt/tools/make_icons.cpp src/logo.cpp)
 target_include_directories(make_icons PRIVATE src)
+target_compile_definitions(make_icons PRIVATE PXS_ICON_NAME="krumb")
 target_link_libraries(make_icons PRIVATE Qt6::Gui)
 
 # MIDI mapping without a controller: ctest
